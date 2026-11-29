@@ -86,6 +86,31 @@ function useStageForDate(dateStr) {
   return stage;
 }
 
+// ── Matchday number resolver — what the Submit Result form saves as the result's matchday ──
+// Counts the Club World Cup calendar dates that have fixtures (1st date = Matchday 1).
+function useMatchdayNumber(dateStr) {
+  const [md, setMd] = useState(null);
+  useEffect(() => {
+    const unsub = onValue(ref(db, "career_calendarEvents"), snap => {
+      const data = snap.val() || {};
+      const dates = new Set();
+      for (const [date, dayData] of Object.entries(data)) {
+        for (const tourn of Object.values(dayData?.tournaments || {})) {
+          if ((tourn?.name || "").toLowerCase().includes(TOURNAMENT_NAME_KEY)) {
+            const hasFixtures = Object.values(tourn?.fixtures || {}).some(f => f?.home && f?.away);
+            if (hasFixtures) dates.add(date);
+          }
+        }
+      }
+      const sorted = [...dates].sort();
+      const idx = sorted.indexOf(dateStr);
+      setMd(idx >= 0 ? idx + 1 : null);
+    });
+    return () => unsub();
+  }, [dateStr]);
+  return md;
+}
+
 // ── Countdown card ────────────────────────────────────────────────────────────
 function Countdown({ title, startMs, durationMs, accent = "#FF1493", matchday }) {
   const [parts, setParts] = useState({ h: "48", m: "00", s: "00", pct: 1 });
@@ -166,8 +191,14 @@ export default function ClubWorldCupPage() {
 
   const todayStr = getSASTDateStr(0);
   const yesterdayStr = getSASTDateStr(-1);
-  const todayMd = useStageForDate(todayStr);
-  const yesterdayMd = useStageForDate(yesterdayStr);
+  // Cards: the day's stage name if the calendar has one, otherwise "MATCHDAY n"
+  const todayStage = useStageForDate(todayStr);
+  const yesterdayStage = useStageForDate(yesterdayStr);
+  // Submit Result form: always the matchday NUMBER (group stage results are saved with it)
+  const todayMd = useMatchdayNumber(todayStr);
+  const yesterdayMd = useMatchdayNumber(yesterdayStr);
+  const todayLabel = todayStage || (todayMd != null ? `MATCHDAY ${todayMd}` : null);
+  const yesterdayLabel = yesterdayStage || (yesterdayMd != null ? `MATCHDAY ${yesterdayMd}` : null);
 
   useEffect(() => {
     const unsub = onValue(ref(db, `career_${LEAGUE}_settings`), snap => {
@@ -283,14 +314,14 @@ export default function ClubWorldCupPage() {
             startMs={yesterdayMidnight}
             durationMs={D48}
             accent="#FF1493"
-            matchday={yesterdayMd}
+            matchday={yesterdayLabel}
           />
           <Countdown
             title="📅 CURRENT MATCHDAY DEADLINE"
             startMs={todayMidnight}
             durationMs={D48}
             accent="#a855f7"
-            matchday={todayMd}
+            matchday={todayLabel}
           />
         </div>
 
