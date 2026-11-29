@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { db, PATHS } from "../firebase";
-import { ref, push } from "firebase/database";
+import { ref, push, update } from "firebase/database";
 import { uploadToImgBB } from "../utils/imgUpload";
 import { fetchPlayerStats, fetchTop50Players } from "../utils/groq";
 
@@ -37,6 +37,14 @@ const EMPTY_FORM = {
   preferredFoot: "", height: "", weight: "",
 };
 
+// Existing player record → text values for the form fields
+function toForm(pl) {
+  const f = { ...EMPTY_FORM };
+  for (const k of Object.keys(EMPTY_FORM)) f[k] = pl?.[k] === undefined || pl?.[k] === null ? "" : String(pl[k]);
+  f.value = String(pl?.value || pl?.price || "");
+  return f;
+}
+
 // "85000000" or "85,000,000" → "€85,000,000"; anything already containing a symbol/letters
 // (e.g. "€85M", "£120k") is kept exactly as typed.
 function formatMoney(v) {
@@ -49,20 +57,22 @@ function formatMoney(v) {
   return t;
 }
 
-export default function AddPlayerModal({ onClose, defaultTab = "topTargets", isAdmin = false }) {
+export default function AddPlayerModal({ onClose, defaultTab = "topTargets", isAdmin = false, editPlayer = null, editTab = null, editPosition = null, listSize = 0, onMove = null }) {
+  const isEdit = !!editPlayer;
   const [mode, setMode] = useState("manual"); // "manual" | "ai"
-  const [form, setForm] = useState(EMPTY_FORM);
+  const [form, setForm] = useState(() => (editPlayer ? toForm(editPlayer) : EMPTY_FORM));
+  const [positionInput, setPositionInput] = useState(editPosition ? String(editPosition) : "");
   const setField = (k, v) => setForm(f => ({ ...f, [k]: v }));
   const [searchName, setSearchName] = useState("");
   const [searching, setSearching] = useState(false);
   const [stats, setStats] = useState(null);
   const [error, setError] = useState("");
-  const [selectedTab, setSelectedTab] = useState(defaultTab);
+  const [selectedTab, setSelectedTab] = useState(editTab || defaultTab);
   const [price, setPrice] = useState("");
-  const [contractLength, setContractLength] = useState("1");
+  const [contractLength, setContractLength] = useState(editPlayer?.contractLength || "1");
   const [imageFile, setImageFile] = useState(null);
-  const [imagePreview, setImagePreview] = useState("");
-  const [videoUrl, setVideoUrl] = useState("");
+  const [imagePreview, setImagePreview] = useState(editPlayer?.imageUrl || "");
+  const [videoUrl, setVideoUrl] = useState(editPlayer?.videoUrl || "");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
 
@@ -134,7 +144,8 @@ export default function AddPlayerModal({ onClose, defaultTab = "topTargets", isA
     setSaving(true);
     setError("");
     try {
-      let imageUrl = "";
+      // Editing keeps the current picture unless a new one is chosen
+      let imageUrl = isEdit ? (editPlayer.imageUrl || "") : "";
       if (imageFile) imageUrl = await uploadToImgBB(imageFile);
 
       const value = formatMoney(form.value);
@@ -156,11 +167,15 @@ export default function AddPlayerModal({ onClose, defaultTab = "topTargets", isA
         contractLength,
         imageUrl,
         videoUrl: videoUrl.trim(),
-        tab: selectedTab,
-        createdAt: Date.now(),
-        bids: {},
       };
-      await push(ref(db, `${PATHS.transfers}/${selectedTab}`), playerData);
+      if (isEdit) {
+        // update() only touches these fields — bids, createdAt, listedBy, order etc. are kept
+        await update(ref(db, `${PATHS.transfers}/${selectedTab}/${editPlayer.id}`), playerData);
+        const newPos = parseInt(positionInput, 10);
+        if (onMove && Number.isFinite(newPos) && newPos >= 1 && newPos !== editPosition) await onMove(editPlayer.id, newPos);
+      } else {
+        await push(ref(db, `${PATHS.transfers}/${selectedTab}`), { ...playerData, tab: selectedTab, createdAt: Date.now(), bids: {} });
+      }
       setSaved(true);
       setTimeout(onClose, 1200);
     } catch (e) {
@@ -200,11 +215,11 @@ export default function AddPlayerModal({ onClose, defaultTab = "topTargets", isA
   return (
     <div style={{ fontFamily: "'Inter', sans-serif" }}>
       <h3 style={{ color: "#FF1493", fontFamily: "'Bebas Neue', sans-serif", fontSize: "2.8rem", marginBottom: "28px", letterSpacing: "3px" }}>
-        ➕ ADD PLAYER
+        {isEdit ? "✏️ EDIT PLAYER" : "➕ ADD PLAYER"}
       </h3>
 
       {/* Tab selector */}
-      <div style={{ marginBottom: "28px" }}>
+      {!isEdit && <div style={{ marginBottom: "28px" }}>
         <label style={labelStyle}>Add to Tab</label>
         <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
           {TABS.map(t => (
@@ -217,10 +232,10 @@ export default function AddPlayerModal({ onClose, defaultTab = "topTargets", isA
             }}>{TAB_LABELS[t]}</button>
           ))}
         </div>
-      </div>
+      </div>}
 
       {/* Mode switch */}
-      <div style={{ display: "flex", gap: "10px", marginBottom: "28px" }}>
+      {!isEdit && <div style={{ display: "flex", gap: "10px", marginBottom: "28px" }}>
         {[["manual", "✍️ Add Manually"], ["ai", "🤖 AI Search"]].map(([id, label]) => (
           <button key={id} onClick={() => { setMode(id); setError(""); }} style={{
             flex: 1, padding: "14px 0", borderRadius: "14px", cursor: "pointer", fontFamily: "inherit",
@@ -229,11 +244,17 @@ export default function AddPlayerModal({ onClose, defaultTab = "topTargets", isA
             border: "1px solid rgba(255,20,147,0.4)",
           }}>{label}</button>
         ))}
-      </div>
+      </div>}
 
       {/* Manual entry — type every detail yourself */}
       {mode === "manual" && (
         <div style={{ marginBottom: "24px" }}>
+          {isEdit && onMove && (
+            <div style={{ marginBottom: "20px", padding: "18px", background: "rgba(255,20,147,0.06)", border: "1px solid rgba(255,20,147,0.25)", borderRadius: "14px" }}>
+              <label style={labelStyle}>Show as card # (1 = first{listSize ? `, up to ${listSize}` : ""})</label>
+              <input type="number" min={1} max={listSize || undefined} value={positionInput} onChange={e => setPositionInput(e.target.value)} placeholder="e.g. 1" style={inputStyle} />
+            </div>
+          )}
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "16px", marginBottom: "16px" }}>
             {[
               ["name", "Name *", "text", "e.g. Lamine Yamal"],
@@ -298,11 +319,11 @@ export default function AddPlayerModal({ onClose, defaultTab = "topTargets", isA
           )}
 
           {saved ? (
-            <div style={{ textAlign: "center", color: "#00ff88", fontWeight: 700, padding: "18px", background: "rgba(0,255,136,0.1)", borderRadius: "14px", fontSize: "1.1rem" }}>✅ Player Added!</div>
+            <div style={{ textAlign: "center", color: "#00ff88", fontWeight: 700, padding: "18px", background: "rgba(0,255,136,0.1)", borderRadius: "14px", fontSize: "1.1rem" }}>{isEdit ? "✅ Changes Saved!" : "✅ Player Added!"}</div>
           ) : (
             <div style={{ display: "flex", gap: "14px" }}>
               <button onClick={handleManualSave} disabled={saving} style={{ flex: 1, padding: "18px", background: "#FF1493", border: "none", borderRadius: "14px", color: "#fff", fontWeight: 700, fontSize: "1.1rem", cursor: saving ? "not-allowed" : "pointer", opacity: saving ? 0.7 : 1 }}>
-                {saving ? "Saving..." : "Save Player"}
+                {saving ? "Saving..." : isEdit ? "Save Changes" : "Save Player"}
               </button>
               <button onClick={onClose} style={{ flex: 1, padding: "18px", background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,20,147,0.3)", borderRadius: "14px", color: "#fff", cursor: "pointer", fontSize: "1.1rem" }}>Cancel</button>
             </div>
