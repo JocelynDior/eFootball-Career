@@ -1019,6 +1019,7 @@ export default function TransferMarketPage() {
   const [selectedPlayer, setSelectedPlayer]     = useState(null);
   const [selectedPlayerId, setSelectedPlayerId] = useState(null);
   const [showAddModal, setShowAddModal]         = useState(false);
+  const [editingPlayer, setEditingPlayer]       = useState(null);
   const [showBuySellModal, setShowBuySellModal] = useState(false);
   const [buySellMode, setBuySellMode]           = useState("buy");
   const [showNewAuction, setShowNewAuction]     = useState(false);
@@ -1187,9 +1188,15 @@ export default function TransferMarketPage() {
   const negsClubOptions       = extractClubs(negotiations);
   const filteredNegotiations  = applySort(applyFilters(negotiations), sortBy);
 
-  const currentTabPlayers = (players[tab] || []).sort((a, b) => {
-    const av = Number((a.value || a.price || "").replace(/[^0-9]/g, "") || 0);
-    const bv = Number((b.value || b.price || "").replace(/[^0-9]/g, "") || 0);
+  // Cards the admin has placed (an `order` number) come first, in that order.
+  // Everything else follows, most valuable first (the original behaviour).
+  const hasOrder = p => p.order !== undefined && p.order !== null && p.order !== "" && Number.isFinite(Number(p.order));
+  const currentTabPlayers = [...(players[tab] || [])].sort((a, b) => {
+    if (hasOrder(a) && hasOrder(b)) return Number(a.order) - Number(b.order);
+    if (hasOrder(a)) return -1;
+    if (hasOrder(b)) return 1;
+    const av = Number(String(a.value || a.price || "").replace(/[^0-9]/g, "") || 0);
+    const bv = Number(String(b.value || b.price || "").replace(/[^0-9]/g, "") || 0);
     return bv - av;
   });
 
@@ -1201,6 +1208,21 @@ export default function TransferMarketPage() {
     if (!isAdmin || !tab || tab === "negotiations" || tab === "signings") return;
     try { await remove(ref(db, `${PATHS.transfers}/${tab}/${playerId}`)); }
     catch (e) { console.error("Delete failed:", e); }
+  }
+
+  // Move a card to position `newPos` (1 = first). Every card gets a fresh order number
+  // in one write, so the list is always clean: 1, 2, 3 …
+  async function moveToPosition(playerId, newPos) {
+    if (!isAdmin || !tab) return;
+    const ids = currentTabPlayers.map(p => p.id);
+    const from = ids.indexOf(playerId);
+    if (from < 0) return;
+    const to = Math.min(Math.max(1, Math.round(newPos)), ids.length) - 1;
+    ids.splice(to, 0, ids.splice(from, 1)[0]);
+    const updates = {};
+    ids.forEach((id, i) => { updates[`${PATHS.transfers}/${tab}/${id}/order`] = i + 1; });
+    try { await update(ref(db), updates); }
+    catch (e) { console.error("Reorder failed:", e); alert("Could not change the order: " + e.message); }
   }
 
   const tabLoading = (tab === "negotiations" || tab === "signings") ? !negsLoaded : !playersLoaded[tab];
@@ -1593,6 +1615,18 @@ export default function TransferMarketPage() {
                     {isAdmin && (
                       <button onClick={() => handleDeletePlayer(player.id)} style={{ position: "absolute", top: "8px", right: "8px", background: "rgba(255,0,0,0.8)", border: "none", borderRadius: "8px", color: "#fff", fontWeight: 700, fontSize: "0.8rem", padding: "4px 8px", cursor: "pointer", zIndex: 10 }}>🗑️</button>
                     )}
+                    {isAdmin && tab === "topTargets" && (() => {
+                      const pos = currentTabPlayers.findIndex(p => p.id === player.id) + 1;
+                      const barBtn = (disabled) => ({ flex: "0 0 auto", padding: "10px 18px", background: "rgba(255,20,147,0.12)", border: "1px solid rgba(255,20,147,0.4)", borderRadius: "12px", color: "#fff", fontWeight: 700, fontSize: "1.7rem", cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.35 : 1 });
+                      return (
+                        <div style={{ display: "flex", alignItems: "center", gap: "10px", marginTop: "10px" }}>
+                          <span style={{ color: "#FF1493", fontFamily: "'Bebas Neue', sans-serif", fontSize: "2.4rem", letterSpacing: "1px", minWidth: "70px" }}>#{pos}</span>
+                          <button disabled={pos <= 1} onClick={() => moveToPosition(player.id, pos - 1)} title="Move earlier" style={barBtn(pos <= 1)}>⬆️</button>
+                          <button disabled={pos >= currentTabPlayers.length} onClick={() => moveToPosition(player.id, pos + 1)} title="Move later" style={barBtn(pos >= currentTabPlayers.length)}>⬇️</button>
+                          <button onClick={() => setEditingPlayer(player)} style={{ ...barBtn(false), flex: 1 }}>✏️ Edit</button>
+                        </div>
+                      );
+                    })()}
                   </div>
                 ))}
               </div>
@@ -1642,6 +1676,21 @@ export default function TransferMarketPage() {
 
       <Modal active={showAddModal} onClose={() => setShowAddModal(false)} wide>
         <AddPlayerModal onClose={() => setShowAddModal(false)} isAdmin={isAdmin} />
+      </Modal>
+
+      <Modal active={!!editingPlayer} onClose={() => setEditingPlayer(null)} wide>
+        {editingPlayer && (
+          <AddPlayerModal
+            key={editingPlayer.id}
+            editPlayer={editingPlayer}
+            editTab={tab}
+            editPosition={currentTabPlayers.findIndex(p => p.id === editingPlayer.id) + 1}
+            listSize={currentTabPlayers.length}
+            onMove={moveToPosition}
+            onClose={() => setEditingPlayer(null)}
+            isAdmin={isAdmin}
+          />
+        )}
       </Modal>
 
       <Modal active={showBuySellModal} onClose={() => setShowBuySellModal(false)} wide>
