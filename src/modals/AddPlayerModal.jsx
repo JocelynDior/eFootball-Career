@@ -29,7 +29,30 @@ const labelStyle = {
   fontWeight: 700,
 };
 
+const POSITIONS = ["GK", "CB", "LB", "RB", "CDM", "CM", "CAM", "LW", "RW", "CF", "ST"];
+
+const EMPTY_FORM = {
+  name: "", club: "", value: "", age: "", nationality: "", position: "",
+  overall: "", squadNumber: "", weeklyWage: "", contractEnd: "",
+  preferredFoot: "", height: "", weight: "",
+};
+
+// "85000000" or "85,000,000" → "€85,000,000"; anything already containing a symbol/letters
+// (e.g. "€85M", "£120k") is kept exactly as typed.
+function formatMoney(v) {
+  const t = String(v || "").trim();
+  if (!t) return "";
+  if (/^[\d,.\s]+$/.test(t)) {
+    const n = Number(t.replace(/[,\s]/g, ""));
+    return Number.isFinite(n) ? `€${n.toLocaleString("en-US")}` : t;
+  }
+  return t;
+}
+
 export default function AddPlayerModal({ onClose, defaultTab = "topTargets", isAdmin = false }) {
+  const [mode, setMode] = useState("manual"); // "manual" | "ai"
+  const [form, setForm] = useState(EMPTY_FORM);
+  const setField = (k, v) => setForm(f => ({ ...f, [k]: v }));
   const [searchName, setSearchName] = useState("");
   const [searching, setSearching] = useState(false);
   const [stats, setStats] = useState(null);
@@ -103,6 +126,49 @@ export default function AddPlayerModal({ onClose, defaultTab = "topTargets", isA
     r.readAsDataURL(f);
   }
 
+  // Manual entry: everything is typed in, no AI involved
+  async function handleManualSave() {
+    if (!form.name.trim()) { setError("Enter the player's name."); return; }
+    if (!form.club.trim()) { setError("Enter the player's club."); return; }
+    if (!form.value.trim()) { setError("Enter the player's value."); return; }
+    setSaving(true);
+    setError("");
+    try {
+      let imageUrl = "";
+      if (imageFile) imageUrl = await uploadToImgBB(imageFile);
+
+      const value = formatMoney(form.value);
+      const playerData = {
+        name: form.name.trim(),
+        club: form.club.trim(),
+        value,
+        price: value,
+        age: form.age === "" ? "" : Number(form.age),
+        nationality: form.nationality.trim(),
+        position: form.position,
+        overall: form.overall === "" ? "" : Number(form.overall),
+        squadNumber: form.squadNumber === "" ? "" : Number(form.squadNumber),
+        weeklyWage: formatMoney(form.weeklyWage),
+        contractEnd: form.contractEnd.trim(),
+        preferredFoot: form.preferredFoot,
+        height: form.height.trim(),
+        weight: form.weight.trim(),
+        contractLength,
+        imageUrl,
+        videoUrl: videoUrl.trim(),
+        tab: selectedTab,
+        createdAt: Date.now(),
+        bids: {},
+      };
+      await push(ref(db, `${PATHS.transfers}/${selectedTab}`), playerData);
+      setSaved(true);
+      setTimeout(onClose, 1200);
+    } catch (e) {
+      setError("Save failed: " + e.message);
+    }
+    setSaving(false);
+  }
+
   async function handleSave() {
     if (!stats) return;
     setSaving(true);
@@ -153,6 +219,99 @@ export default function AddPlayerModal({ onClose, defaultTab = "topTargets", isA
         </div>
       </div>
 
+      {/* Mode switch */}
+      <div style={{ display: "flex", gap: "10px", marginBottom: "28px" }}>
+        {[["manual", "✍️ Add Manually"], ["ai", "🤖 AI Search"]].map(([id, label]) => (
+          <button key={id} onClick={() => { setMode(id); setError(""); }} style={{
+            flex: 1, padding: "14px 0", borderRadius: "14px", cursor: "pointer", fontFamily: "inherit",
+            fontWeight: 700, fontSize: "1.1rem", color: "#fff",
+            background: mode === id ? "#FF1493" : "rgba(255,255,255,0.06)",
+            border: "1px solid rgba(255,20,147,0.4)",
+          }}>{label}</button>
+        ))}
+      </div>
+
+      {/* Manual entry — type every detail yourself */}
+      {mode === "manual" && (
+        <div style={{ marginBottom: "24px" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "16px", marginBottom: "16px" }}>
+            {[
+              ["name", "Name *", "text", "e.g. Lamine Yamal"],
+              ["club", "Club *", "text", "e.g. Barcelona"],
+              ["value", "Value *", "text", "e.g. 150000000 or €150M"],
+              ["weeklyWage", "Weekly Wage", "text", "e.g. 250000"],
+              ["age", "Age", "number", "e.g. 19"],
+              ["nationality", "Nationality", "text", "e.g. Spain"],
+              ["overall", "Overall", "number", "e.g. 88"],
+              ["squadNumber", "Squad Number", "number", "e.g. 10"],
+              ["contractEnd", "Contract End", "text", "e.g. 2030"],
+              ["height", "Height", "text", "e.g. 180cm"],
+              ["weight", "Weight", "text", "e.g. 75kg"],
+            ].map(([key, label, type, ph]) => (
+              <div key={key}>
+                <label style={labelStyle}>{label}</label>
+                <input type={type} value={form[key]} onChange={e => setField(key, e.target.value)} placeholder={ph} style={inputStyle} />
+              </div>
+            ))}
+            <div>
+              <label style={labelStyle}>Position</label>
+              <select value={form.position} onChange={e => setField("position", e.target.value)} style={{ ...inputStyle, cursor: "pointer" }}>
+                <option value="">— Select —</option>
+                {POSITIONS.map(pos => <option key={pos} value={pos}>{pos}</option>)}
+              </select>
+            </div>
+            <div>
+              <label style={labelStyle}>Preferred Foot</label>
+              <select value={form.preferredFoot} onChange={e => setField("preferredFoot", e.target.value)} style={{ ...inputStyle, cursor: "pointer" }}>
+                <option value="">— Select —</option>
+                <option value="Right">Right</option>
+                <option value="Left">Left</option>
+                <option value="Both">Both</option>
+              </select>
+            </div>
+          </div>
+
+          {selectedTab !== "auction" && (
+            <div style={{ marginBottom: "16px" }}>
+              <label style={labelStyle}>Max Contract Length</label>
+              <select value={contractLength} onChange={e => setContractLength(e.target.value)} style={{ ...inputStyle, cursor: "pointer" }}>
+                <option value="1">1 Month</option>
+                <option value="2">2 Months</option>
+                <option value="3">3 Months</option>
+              </select>
+            </div>
+          )}
+
+          <div style={{ marginBottom: "16px" }}>
+            <label style={labelStyle}>Player Image</label>
+            {imagePreview && <img src={imagePreview} alt="" style={{ width: "100%", maxHeight: "320px", objectFit: "contain", borderRadius: "14px", marginBottom: "10px", background: "rgba(0,0,0,0.3)" }} />}
+            <input type="file" accept="image/*" onChange={handleImageChange} style={{ color: "rgba(255,255,255,0.6)", fontSize: "1rem", display: "block" }} />
+          </div>
+
+          <div style={{ marginBottom: "24px" }}>
+            <label style={labelStyle}>Player Video URL (optional)</label>
+            <input value={videoUrl} onChange={e => setVideoUrl(e.target.value)} placeholder="Paste video URL" style={inputStyle} />
+          </div>
+
+          {error && (
+            <div style={{ color: "#ff6b6b", fontSize: "1.1rem", marginBottom: "16px", padding: "14px", background: "rgba(255,0,0,0.1)", borderRadius: "12px", lineHeight: 1.5 }}>{error}</div>
+          )}
+
+          {saved ? (
+            <div style={{ textAlign: "center", color: "#00ff88", fontWeight: 700, padding: "18px", background: "rgba(0,255,136,0.1)", borderRadius: "14px", fontSize: "1.1rem" }}>✅ Player Added!</div>
+          ) : (
+            <div style={{ display: "flex", gap: "14px" }}>
+              <button onClick={handleManualSave} disabled={saving} style={{ flex: 1, padding: "18px", background: "#FF1493", border: "none", borderRadius: "14px", color: "#fff", fontWeight: 700, fontSize: "1.1rem", cursor: saving ? "not-allowed" : "pointer", opacity: saving ? 0.7 : 1 }}>
+                {saving ? "Saving..." : "Save Player"}
+              </button>
+              <button onClick={onClose} style={{ flex: 1, padding: "18px", background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,20,147,0.3)", borderRadius: "14px", color: "#fff", cursor: "pointer", fontSize: "1.1rem" }}>Cancel</button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* AI tools: Top 50 loader + AI search */}
+      {mode === "ai" && (<>
       {/* Load Top 50 — admin only */}
       {isAdmin && (
         <div style={{ marginBottom: "28px", padding: "20px", background: "rgba(255,20,147,0.06)", border: "1px solid rgba(255,20,147,0.2)", borderRadius: "16px" }}>
@@ -192,7 +351,7 @@ export default function AddPlayerModal({ onClose, defaultTab = "topTargets", isA
       <div style={{ height: "1px", background: "rgba(255,20,147,0.2)", marginBottom: "28px" }} />
 
       {/* Manual Search */}
-      <div style={{ color: "rgba(255,255,255,0.55)", fontSize: "0.9rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "1px", marginBottom: "16px" }}>Or Search Manually</div>
+      <div style={{ color: "rgba(255,255,255,0.55)", fontSize: "0.9rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "1px", marginBottom: "16px" }}>Search Player By Name (AI)</div>
       <div style={{ display: "flex", gap: "12px", marginBottom: "20px" }}>
         <input
           value={searchName}
@@ -275,6 +434,7 @@ export default function AddPlayerModal({ onClose, defaultTab = "topTargets", isA
           )}
         </div>
       )}
+      </>)}
     </div>
   );
 }
