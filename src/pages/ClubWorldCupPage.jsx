@@ -362,7 +362,7 @@ export default function ClubWorldCupPage() {
                 results={results.filter(r => !r.stage)}
               />
             )}
-            {tab === "main" && tabMode === "groupStage" && <GroupStageModal league={LEAGUE} season={season} />}
+            {tab === "main" && tabMode === "groupStage" && <GroupStageModal league={LEAGUE} season={season} leagueStyle results={results} />}
             {tab === "fixtures" && <FixturesList tournamentName="Club World Cup" banner={<UefaStageBanner league={LEAGUE} />} />}
             {tab === "results" && (
               <>
@@ -408,7 +408,7 @@ export default function ClubWorldCupPage() {
         <UefaAddResultModal league={LEAGUE} season={season} teams={allTeams} result={editResult} onClose={() => setEditResult(undefined)} />
       </Modal>
       <Modal active={editStat !== undefined} onClose={() => setEditStat(undefined)}>
-        <StatPlayerModal league={LEAGUE} season={season} type={statType} teams={teams} player={editStat} onClose={() => setEditStat(undefined)} />
+        <StatPlayerModal league={LEAGUE} season={season} type={statType} teams={allTeams} player={editStat} onClose={() => setEditStat(undefined)} />
       </Modal>
       <Modal active={adminOpen} onClose={() => setAdminOpen(false)}>
         <UefaLeagueAdminSettingsModal league={LEAGUE} season={season} teams={allTeams} onClose={() => setAdminOpen(false)} />
