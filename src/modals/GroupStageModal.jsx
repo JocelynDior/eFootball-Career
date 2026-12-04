@@ -5,7 +5,9 @@ import { db } from "../firebase";
 import { ref, onValue, push, set, remove } from "firebase/database";
 import { useAdmin } from "../context/AdminContext";
 import { recalculateTable } from "../utils/tableLogic";
-import { isUefaLeague } from "../utils/uefaLinks";
+import { isUefaLeague, normName, linksPath, decodeUefaLinks, linkedNamesFor } from "../utils/uefaLinks";
+import { isKnockoutResult } from "../utils/uefaStage";
+import LeagueTable from "../components/LeagueTable";
 
 const GLASS = {
   background: "rgba(255,255,255,0.04)",
@@ -37,8 +39,13 @@ const tdStyle = {
   whiteSpace: "nowrap",
 };
 
-export default function GroupStageModal({ league, season }) {
+// leagueStyle = true (Club World Cup): each group is drawn with the regular league
+// table (same fonts, badges, position bars and Last 5 form) and "GROUP A" titles.
+// `results` is only used in that mode, to work out the form. Every other league
+// keeps the original look because leagueStyle defaults to false.
+export default function GroupStageModal({ league, season, leagueStyle = false, results = [] }) {
   const { isAdmin, teamIconsCache } = useAdmin();
+  const [links, setLinks] = useState({});
   const [groupsLoaded, setGroupsLoaded] = useState(false);
   const [groups, setGroups] = useState([]); // [{ key, name, teams: [{key, name, p, w, d, l, gs, gc, gd, pts}] }]
   const [clubs, setClubs] = useState([]); // all clubs from career_team_management
@@ -96,7 +103,50 @@ export default function GroupStageModal({ league, season }) {
     return () => unsub();
   }, [league]);
 
+  // Team Linking (UEFA competitions): a group team's results can be saved under other names
+  useEffect(() => {
+    if (!leagueStyle) return;
+    const unsub = onValue(ref(db, linksPath(league)), snap => setLinks(decodeUefaLinks(snap.val())));
+    return () => unsub();
+  }, [league, leagueStyle]);
+
   const combined = { ...teamIconsCache, ...badges };
+
+  // Last 5 results (oldest → newest) for one team of a group. Only matches against
+  // another team of the SAME group count, exactly like the group table's own stats.
+  function buildGroupFormFn(group) {
+    const keysFor = name => {
+      const linked = linkedNamesFor(name, links);
+      return new Set((linked.length ? linked : [name]).map(normName));
+    };
+    const groupKeys = group.teams.map(t => keysFor(t.name));
+    const inGroup = n => groupKeys.some(s => s.has(normName(n)));
+    const played = (results || [])
+      .filter(r => r?.homeTeam && r?.awayTeam
+        && (!r.status || r.status === "approved")
+        && !isKnockoutResult(r)
+        && r.forfeitType !== "no_contest"
+        && inGroup(r.homeTeam) && inGroup(r.awayTeam))
+      .sort((a, b) => (a.submittedAt || 0) - (b.submittedAt || 0));
+    return teamName => {
+      const keys = keysFor(teamName);
+      return played
+        .filter(r => keys.has(normName(r.homeTeam)) !== keys.has(normName(r.awayTeam)))
+        .slice(-5)
+        .map(r => {
+          const isHome = keys.has(normName(r.homeTeam));
+          const hs = Number(r.homeScore) || 0;
+          const as = Number(r.awayScore) || 0;
+          if (r.forfeitType === "forfeit_win") {
+            const homeWins = hs > as;
+            return (isHome ? homeWins : !homeWins) ? "W" : "L";
+          }
+          const my = isHome ? hs : as;
+          const their = isHome ? as : hs;
+          return my > their ? "W" : my < their ? "L" : "D";
+        });
+    };
+  }
 
   function getZoneBarColor(pos) {
     for (const z of zones) {
@@ -232,8 +282,12 @@ export default function GroupStageModal({ league, season }) {
         return (
           <div key={group.key} style={{ marginBottom: 32 }}>
             {/* Group header */}
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "14px 20px", background: "rgba(255,20,147,0.15)", borderBottom: "2px solid #FF1493", borderRadius: "16px 16px 0 0" }}>
-              <span style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.8rem", letterSpacing: 3, color: "#fff" }}>🗂️ {group.name}</span>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: leagueStyle ? "18px 24px" : "14px 20px", background: "rgba(255,20,147,0.15)", borderBottom: "2px solid #FF1493", borderRadius: leagueStyle ? "20px 20px 0 0" : "16px 16px 0 0" }}>
+              {leagueStyle ? (
+                <span style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "3.6rem", letterSpacing: 3, color: "#fff", textTransform: "uppercase" }}>{group.name}</span>
+              ) : (
+                <span style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.8rem", letterSpacing: 3, color: "#fff" }}>🗂️ {group.name}</span>
+              )}
               {isAdmin && (
                 <div style={{ display: "flex", gap: 8 }}>
                   <button onClick={() => setAddTeamGroupKey(addTeamGroupKey === group.key ? null : group.key)} style={{ background: "rgba(255,20,147,0.2)", border: "1px solid rgba(255,20,147,0.4)", color: "#fff", padding: "8px 16px", borderRadius: 10, cursor: "pointer", fontSize: "0.85rem", fontWeight: 700 }}>
@@ -255,8 +309,23 @@ export default function GroupStageModal({ league, season }) {
               </div>
             )}
 
-            {/* Mini table */}
-            <div style={{ borderRadius: sorted.length ? "0 0 16px 16px" : 0, overflow: "hidden", ...GLASS }}>
+            {/* Regular league-table look (Club World Cup) */}
+            {leagueStyle && (sorted.length ? (
+              <LeagueTable
+                league={league}
+                season={season}
+                teams={group.teams}
+                iconMap={combined}
+                getFormFor={buildGroupFormFn(group)}
+                onDelete={isAdmin ? tKey => removeTeamFromGroup(group.key, tKey) : undefined}
+                flatTop
+              />
+            ) : (
+              <div style={{ textAlign: "center", padding: "30px 20px", color: "rgba(255,255,255,0.3)", fontSize: "0.9rem", borderRadius: "0 0 20px 20px", ...GLASS }}>No teams in this group yet.</div>
+            ))}
+
+            {/* Mini table (all other leagues) */}
+            {!leagueStyle && <div style={{ borderRadius: sorted.length ? "0 0 16px 16px" : 0, overflow: "hidden", ...GLASS }}>
               {!sorted.length ? (
                 <div style={{ textAlign: "center", padding: "30px 20px", color: "rgba(255,255,255,0.3)", fontSize: "0.9rem" }}>No teams in this group yet.</div>
               ) : (
@@ -320,7 +389,7 @@ export default function GroupStageModal({ league, season }) {
                   ))}
                 </div>
               )}
-            </div>
+            </div>}
           </div>
         );
       })}
