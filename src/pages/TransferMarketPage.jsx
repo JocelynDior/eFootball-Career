@@ -15,14 +15,14 @@ import { getClubColors } from "../utils/groq";
 
 // ── Tab definitions ──────────────────────────────────────────────────────────
 const MANAGER_TABS = [
-  { id: "topTargets",   label: "TOP TARGETS" },
+  { id: "topTargets",   label: "TOP SIGNINGS" },
   { id: "signings",     label: "SIGNINGS" },
   { id: "auction",      label: "AUCTION" },
   { id: "negotiations", label: "NEGOTIATIONS" },
 ];
 
 const ADMIN_TABS = [
-  { id: "topTargets",   label: "TOP TARGETS" },
+  { id: "topTargets",   label: "TOP SIGNINGS" },
   { id: "signings",     label: "SIGNINGS" },
   { id: "auction",      label: "AUCTION" },
   { id: "negotiations", label: "NEGOTIATIONS" },
@@ -754,8 +754,8 @@ function NegotiationCard({ offer, isOwn, isAdmin, manager, windowOpen, onViewCon
           {offer.type === "swap" ? <>{offer.swapPlayerName} <span style={{ color: "#44aaff" }}>⇄</span> {offer.playerName}</> : offer.playerName}
         </div>
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "6px" }}>
-          <span style={{ background: offer.type === "buy" ? "rgba(255,20,147,0.2)" : offer.type === "loan" ? "rgba(0,150,255,0.2)" : offer.type === "swap" ? "rgba(68,170,255,0.2)" : offer.type === "freeAgent" ? "rgba(0,255,136,0.2)" : "rgba(255,170,0,0.2)", color: offer.type === "buy" ? "#FF1493" : offer.type === "loan" ? "#44aaff" : offer.type === "swap" ? "#44aaff" : offer.type === "freeAgent" ? "#00ff88" : "#ffaa44", padding: "5px 14px", borderRadius: "20px", fontSize: "0.9rem", fontWeight: 700, textTransform: "uppercase" }}>{offer.type === "freeAgent" ? "FREE AGENT" : offer.type}</span>
-          <span style={{ background: `${statusColor}22`, color: statusColor, padding: "5px 14px", borderRadius: "20px", fontSize: "0.9rem", fontWeight: 700, textTransform: "uppercase" }}>{offer.status}</span>
+          <span style={{ background: offer.type === "buy" ? "rgba(255,20,147,0.2)" : offer.type === "loan" ? "rgba(0,150,255,0.2)" : offer.type === "swap" ? "rgba(68,170,255,0.2)" : offer.type === "freeAgent" ? "rgba(0,255,136,0.2)" : "rgba(255,170,0,0.2)", color: offer.type === "buy" ? "#FF1493" : offer.type === "loan" ? "#44aaff" : offer.type === "swap" ? "#44aaff" : offer.type === "freeAgent" ? "#00ff88" : "#ffaa44", padding: "10px 28px", borderRadius: "40px", fontSize: "1.8rem", fontWeight: 700, textTransform: "uppercase" }}>{offer.type === "freeAgent" ? "FREE AGENT" : offer.type}</span>
+          <span style={{ background: `${statusColor}22`, color: statusColor, padding: "10px 28px", borderRadius: "40px", fontSize: "1.8rem", fontWeight: 700, textTransform: "uppercase" }}>{offer.status}</span>
         </div>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
@@ -843,10 +843,10 @@ function SigningCard({ offer, isAdmin, onViewContract }) {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "14px" }}>
         <div style={{ color: "#fff", fontWeight: 700, fontSize: "2.6rem", lineHeight: 1.1 }}>{offer.playerName}</div>
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "6px" }}>
-          <span style={{ background: typeBg, color: typeColor, padding: "5px 14px", borderRadius: "20px", fontSize: "0.9rem", fontWeight: 700, textTransform: "uppercase" }}>
+          <span style={{ background: typeBg, color: typeColor, padding: "10px 28px", borderRadius: "40px", fontSize: "1.8rem", fontWeight: 700, textTransform: "uppercase" }}>
             {offer.type === "freeAgent" ? "FREE AGENT" : offer.type}
           </span>
-          <span style={{ background: "rgba(0,255,136,0.15)", color: "#00ff88", padding: "5px 14px", borderRadius: "20px", fontSize: "0.9rem", fontWeight: 700 }}>
+          <span style={{ background: "rgba(0,255,136,0.15)", color: "#00ff88", padding: "10px 28px", borderRadius: "40px", fontSize: "1.8rem", fontWeight: 700 }}>
             ✅ SIGNED
           </span>
         </div>
@@ -877,9 +877,11 @@ function SigningCard({ offer, isAdmin, onViewContract }) {
 
 // ── Filter & Sort Bar ────────────────────────────────────────────────────────
 function FilterSortBar({ filterName, setFilterName, filterClub, setFilterClub, filterTypes, setFilterTypes, sortBy, setSortBy, clubOptions, showAuctionChip }) {
+  // "freeagent" is the lower-cased form of the stored offer type "freeAgent"
+  // (applyFilters compares against offer.type.toLowerCase()).
   const TYPE_CHIPS = showAuctionChip
-    ? [{ id: "buy", label: "BUY" }, { id: "loan", label: "LOAN" }, { id: "auction", label: "AUCTION" }]
-    : [{ id: "buy", label: "BUY" }, { id: "loan", label: "LOAN" }];
+    ? [{ id: "buy", label: "BUY" }, { id: "loan", label: "LOAN" }, { id: "freeagent", label: "FREE AGENTS" }, { id: "auction", label: "AUCTION" }]
+    : [{ id: "buy", label: "BUY" }, { id: "loan", label: "LOAN" }, { id: "freeagent", label: "FREE AGENTS" }];
 
   const SORT_OPTIONS = [
     { id: "latest",  label: "Latest First" },
@@ -940,14 +942,14 @@ function FilterSortBar({ filterName, setFilterName, filterClub, setFilterClub, f
       </div>
 
       <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
-        <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: "20px", flexWrap: "wrap" }}>
           {TYPE_CHIPS.map(chip => (
             <button
               key={chip.id}
               onClick={() => toggleType(chip.id)}
               style={{
-                padding: "16px 36px",
-                borderRadius: "30px",
+                padding: "32px 72px",
+                borderRadius: "60px",
                 border: chipActive(chip.id)
                   ? "1px solid rgba(255,20,147,0.9)"
                   : "1px solid rgba(255,255,255,0.15)",
@@ -956,8 +958,8 @@ function FilterSortBar({ filterName, setFilterName, filterClub, setFilterClub, f
                   : "rgba(255,255,255,0.05)",
                 color: chipActive(chip.id) ? "#FF1493" : "rgba(255,255,255,0.5)",
                 fontWeight: 700,
-                fontSize: "1.3rem",
-                letterSpacing: "1px",
+                fontSize: "2.6rem",
+                letterSpacing: "2px",
                 cursor: "pointer",
                 transition: "all 0.18s",
               }}
@@ -1279,7 +1281,9 @@ export default function TransferMarketPage() {
         </div>
       )}
 
-      <div style={{ padding: "24px 20px 80px" }}>
+      {/* Bottom padding must clear the fixed 128px BottomNavBar so the last row's
+          edit / move buttons stay tappable. */}
+      <div style={{ padding: "24px 20px calc(240px + env(safe-area-inset-bottom, 0px))" }}>
         {/* ── Buy / Loan / Swap / Free Agent buttons — managers only.
             Buy / Loan / Swap need an open window; Free Agent is always available (admin approves). ── */}
         {!isAdmin && (
