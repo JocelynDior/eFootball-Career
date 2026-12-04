@@ -15,6 +15,20 @@ export default function StatPlayerModal({ league, season, type = "scorer", teams
   const path = type === "scorer" ? PATHS.topScorers(league, season) : PATHS.topAssistants(league, season);
   const label = type === "scorer" ? "Goals" : "Assists";
 
+  // Team list for the dropdown: sorted, one entry per team (capitals/extra spaces ignored),
+  // and the player's current team is always present when editing.
+  const teamNames = (() => {
+    const seen = new Set(), out = [];
+    for (const name of [...(teams || []).map(t => t?.name), player?.team]) {
+      const clean = String(name || "").trim().replace(/\s+/g, " ");
+      const k = clean.toLowerCase();
+      if (!clean || seen.has(k)) continue;
+      seen.add(k);
+      out.push(clean);
+    }
+    return out.sort((a, b) => a.localeCompare(b));
+  })();
+
   function handleImage(e) {
     const file = e.target.files[0]; if (!file) return;
     setImageFile(file);
@@ -46,7 +60,7 @@ export default function StatPlayerModal({ league, season, type = "scorer", teams
       <label style={labelStyle}>Team</label>
       <select value={team} onChange={e => setTeam(e.target.value)} style={inputStyle}>
         <option value="">Select team</option>
-        {teams.map(t => <option key={t.name} value={t.name}>{t.name}</option>)}
+        {teamNames.map(n => <option key={n} value={n}>{n}</option>)}
       </select>
       <label style={labelStyle}>{label}</label>
       <input type="number" value={count} onChange={e => setCount(e.target.value)} style={inputStyle} />
