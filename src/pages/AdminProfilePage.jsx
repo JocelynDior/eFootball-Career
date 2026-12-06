@@ -465,7 +465,7 @@ export default function AdminProfilePage() {
                   🚨 Squad Completion Fines
                 </div>
                 <div style={{ color: "rgba(255,255,255,0.4)", fontSize: "0.78rem" }}>
-                  {FINE_AMOUNT.toLocaleString("en-US")} per day for a club missing its squad image, Starting XI, Original 11, or full bench. No grace period.
+                  €{FINE_AMOUNT.toLocaleString("en-US")} per day for a club with fewer than 22 registered players (contract signed and not expired). Having fewer than 25 players is fine. No grace period.
                 </div>
               </div>
               <button
