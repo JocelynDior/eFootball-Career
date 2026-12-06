@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import ReactDOM from "react-dom";
 import { db, PATHS } from "../firebase";
 import { ref, onValue, get } from "firebase/database";
+import { activePlayers, expiredPlayers, getStatus, STATUS_LABELS, squadRoleLabel, squadTotals, squadCounts, daysLeft, MIN_REGISTERED } from "../utils/squadContracts";
 import Navbar from "../components/Navbar";
 import BackgroundVideo from "../components/BackgroundVideo";
 import TabBar from "../components/TabBar";
@@ -163,6 +164,41 @@ function ReadOnlyStadiumTab({ team }) {
 }
 
 // ── READ-ONLY SQUAD TAB ───────────────────────────────────────────────────────
+const RO_STATUS_COLOR = { invalid: "#ff6b6b", ready: "#ffcc33", registered: "#00ff88", expired: "#ff9933" };
+const roMoney = (n) => `€${Number(n || 0).toLocaleString("en-US")}`;
+
+function ReadOnlyPlayerRow({ p, now, tone }) {
+  const status = getStatus(p, now);
+  const isStarting = tone === "starting";
+  const isExpired = tone === "expired";
+  return (
+    <div style={{
+      display: "flex", alignItems: "center", gap: "14px", padding: "16px 20px", borderRadius: "14px", opacity: isExpired ? 0.8 : 1,
+      background: isStarting ? "rgba(255,20,147,0.06)" : isExpired ? "rgba(255,153,51,0.05)" : "rgba(255,255,255,0.03)",
+      border: `1px solid ${isStarting ? "rgba(255,20,147,0.2)" : isExpired ? "rgba(255,153,51,0.3)" : "rgba(255,255,255,0.08)"}`,
+    }}>
+      <div style={{ width: "42px", height: "42px", background: isStarting ? "#FF1493" : "rgba(255,255,255,0.08)", borderRadius: "10px", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontWeight: 900, fontSize: "1rem", flexShrink: 0 }}>
+        {Number(p.squadNumber) > 0 ? p.squadNumber : "#"}
+      </div>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ color: "#fff", fontWeight: 700, fontSize: "1rem", overflowWrap: "anywhere" }}>{(p.name || "").trim() || "Unnamed player"}</div>
+        <div style={{ color: "rgba(255,255,255,0.4)", fontSize: "0.82rem" }}>
+          {[p.position, squadRoleLabel(p.squadRole || "rotation")].filter(Boolean).join(" · ")}
+        </div>
+        {p.loanStatus === "out" && <div style={{ color: "#ffaa44", fontSize: "0.8rem", fontWeight: 700, marginTop: "2px" }}>🔁 On Loan to {p.loanClub || "..."}</div>}
+        {p.loanStatus === "in" && <div style={{ color: "#ffaa44", fontSize: "0.8rem", fontWeight: 700, marginTop: "2px" }}>🔁 On Loan from {p.loanFrom || "..."}</div>}
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px", flexShrink: 0 }}>
+        <span style={{ color: RO_STATUS_COLOR[status], fontSize: "0.78rem", fontWeight: 700 }}>
+          {STATUS_LABELS[status]}{status === "registered" ? ` · ${daysLeft(p, now)}d left` : ""}
+        </span>
+        {Number(p.wagePerSeason) > 0 && <span style={{ color: "rgba(255,255,255,0.45)", fontSize: "0.78rem" }}>{roMoney(p.wagePerSeason)} / season</span>}
+        {Number(p.value) > 0 && <span style={{ color: "rgba(255,255,255,0.45)", fontSize: "0.78rem" }}>Value {roMoney(p.value)}</span>}
+      </div>
+    </div>
+  );
+}
+
 function ReadOnlySquadTab({ team, teamIcon, manager }) {
   const [players, setPlayers] = useState([]);
   const [squadLoaded, setSquadLoaded] = useState(false);
@@ -172,14 +208,32 @@ function ReadOnlySquadTab({ team, teamIcon, manager }) {
     setSquadLoaded(false);
     const unsub = onValue(ref(db, `career_team_management/${team}/squad`), snap => {
       const data = snap.val();
-      setPlayers(data ? Object.values(data) : []);
+      setPlayers(data ? Object.entries(data).map(([key, v]) => ({ ...v, id: v.id || key })) : []);
       setSquadLoaded(true);
     }, () => setSquadLoaded(true));
     return () => unsub();
   }, [team]);
 
-  const startingPlayers = players.filter(p => p.role === "starting").sort((a, b) => (a.slotIndex ?? 99) - (b.slotIndex ?? 99));
-  const benchPlayers = players.filter(p => p.role === "bench").sort((a, b) => (a.slotIndex ?? 99) - (b.slotIndex ?? 99));
+  // Read-only view of the same data the manager sees. Expired players are left out of the sections and totals.
+  const now = Date.now();
+  const bySlot = (a, b) => (a.slotIndex ?? 99) - (b.slotIndex ?? 99);
+  const active = activePlayers(players, now);
+  const startingPlayers = active.filter(p => p.role === "starting").sort(bySlot);
+  const benchPlayers = active.filter(p => p.role === "bench").sort(bySlot);
+  const reservePlayers = active.filter(p => p.role === "reserve").sort(bySlot);
+  const expiredList = expiredPlayers(players, now).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  const totals = squadTotals(players, now);
+  const counts = squadCounts(players, now);
+
+  const sectionTitle = { color: "rgba(255,255,255,0.5)", fontSize: "0.85rem", textTransform: "uppercase", letterSpacing: "1px", fontWeight: 700, marginBottom: "14px" };
+  const renderSection = (title, list, tone) => list.length > 0 && (
+    <div style={{ marginBottom: "28px" }}>
+      <div style={sectionTitle}>{title} ({list.length})</div>
+      <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+        {list.map(p => <ReadOnlyPlayerRow key={p.id} p={p} now={now} tone={tone} />)}
+      </div>
+    </div>
+  );
 
   return (
     <div>
@@ -209,55 +263,24 @@ function ReadOnlySquadTab({ team, teamIcon, manager }) {
         </div>
       ) : (
         <>
-          {startingPlayers.length > 0 && (
-            <div style={{ marginBottom: "28px" }}>
-              <div style={{ color: "rgba(255,255,255,0.5)", fontSize: "0.85rem", textTransform: "uppercase", letterSpacing: "1px", fontWeight: 700, marginBottom: "14px" }}>
-                Starting XI ({startingPlayers.length})
+          {/* Totals from signed, unexpired contracts */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "12px", marginBottom: "28px" }}>
+            {[
+              { label: "Wages per Season", value: roMoney(totals.wagesPerSeason) },
+              { label: "Squad Value", value: roMoney(totals.value) },
+              { label: "Registered", value: `${counts.registered} / ${MIN_REGISTERED}` },
+            ].map(({ label, value }) => (
+              <div key={label} style={{ ...GLASS, borderRadius: "16px", padding: "18px 12px", textAlign: "center", minWidth: 0 }}>
+                <div style={{ color: "rgba(255,255,255,0.45)", fontSize: "0.78rem", textTransform: "uppercase", letterSpacing: "1px", fontWeight: 700, marginBottom: "6px" }}>{label}</div>
+                <div style={{ color: "#fff", fontWeight: 800, fontSize: "1.3rem", overflowWrap: "anywhere" }}>{value}</div>
               </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-                {startingPlayers.map((p, i) => (
-                  <div key={i} style={{ display: "flex", alignItems: "center", gap: "14px", padding: "16px 20px", background: "rgba(255,20,147,0.06)", border: "1px solid rgba(255,20,147,0.2)", borderRadius: "14px" }}>
-                    <div style={{ width: "42px", height: "42px", background: "#FF1493", borderRadius: "10px", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontWeight: 900, fontSize: "1rem", flexShrink: 0 }}>
-                      {p.shirtNumber || "#"}
-                    </div>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ color: "#fff", fontWeight: 700, fontSize: "1rem" }}>{p.name}</div>
-                      <div style={{ color: "rgba(255,255,255,0.4)", fontSize: "0.82rem" }}>{p.position}{p.age ? ` · ${p.age} yrs` : ""}{p.nationality ? ` · ${p.nationality}` : ""}</div>
-                    </div>
-                    <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
-                      {p.overall && <span style={{ background: "rgba(255,20,147,0.15)", color: "#FF1493", borderRadius: "8px", padding: "2px 10px", fontSize: "0.82rem", fontWeight: 700 }}>OVR {p.overall}</span>}
-                      {p.wage && <span style={{ color: "rgba(255,255,255,0.35)", fontSize: "0.78rem" }}>{p.wage}/wk</span>}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+            ))}
+          </div>
 
-          {benchPlayers.length > 0 && (
-            <div>
-              <div style={{ color: "rgba(255,255,255,0.5)", fontSize: "0.85rem", textTransform: "uppercase", letterSpacing: "1px", fontWeight: 700, marginBottom: "14px" }}>
-                Bench ({benchPlayers.length})
-              </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-                {benchPlayers.map((p, i) => (
-                  <div key={i} style={{ display: "flex", alignItems: "center", gap: "14px", padding: "16px 20px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "14px" }}>
-                    <div style={{ width: "42px", height: "42px", background: "rgba(255,255,255,0.08)", borderRadius: "10px", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontWeight: 900, fontSize: "1rem", flexShrink: 0 }}>
-                      {p.shirtNumber || "#"}
-                    </div>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ color: "#fff", fontWeight: 700, fontSize: "1rem" }}>{p.name}</div>
-                      <div style={{ color: "rgba(255,255,255,0.4)", fontSize: "0.82rem" }}>{p.position}{p.age ? ` · ${p.age} yrs` : ""}{p.nationality ? ` · ${p.nationality}` : ""}</div>
-                    </div>
-                    <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
-                      {p.overall && <span style={{ background: "rgba(255,255,255,0.08)", color: "rgba(255,255,255,0.6)", borderRadius: "8px", padding: "2px 10px", fontSize: "0.82rem", fontWeight: 700 }}>OVR {p.overall}</span>}
-                      {p.wage && <span style={{ color: "rgba(255,255,255,0.35)", fontSize: "0.78rem" }}>{p.wage}/wk</span>}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+          {renderSection("Starting XI", startingPlayers, "starting")}
+          {renderSection("Bench", benchPlayers, "bench")}
+          {renderSection("Reserves", reservePlayers, "bench")}
+          {renderSection("Expired Contracts", expiredList, "expired")}
         </>
       )}
     </div>
