@@ -1,0 +1,308 @@
+// ─────────────────────────────────────────────────────────────────────────
+// Squad + contract logic, all in one place.
+//
+// Player record: career_team_management/{team}/squad/{playerId}
+//   role         = the SECTION: "starting" | "bench" | "reserve"
+//   squadRole    = "captain" | "viceCaptain" | "keyPlayer" | "starter" | "rotation"
+//   squadNumber, wagePerSeason, value = mandatory numbers
+//   contract     = { signedAt, expiresAt, renewals, signedBy }  (absent until signed)
+//
+// Everything derived (complete / registered / expired / days left / totals) is
+// CALCULATED from those fields and never stored.
+// ─────────────────────────────────────────────────────────────────────────
+import { db } from "../firebase";
+import { ref, get, update, push, runTransaction } from "firebase/database";
+
+/* ─── Constants (shared contract) ─────────────────────────────────────── */
+export const SQUAD_MAX = 25;
+export const STARTING_COUNT = 11;
+export const BENCH_COUNT = 11;
+export const RESERVE_MAX = 3;
+export const MIN_REGISTERED = 22;
+export const CONTRACT_DAYS = 30;
+export const RENEWAL_FEE = 1_000_000;
+export const FIRST_SIGNING_FEE = 0;
+export const REMINDER_DAYS = 5;
+export const ROLE_LIMITS = { captain: 1, viceCaptain: 1, keyPlayer: 3, starter: 8, rotation: Infinity };
+
+export const SQUAD_ROLES = [
+  { id: "captain", label: "Captain" },
+  { id: "viceCaptain", label: "Vice Captain" },
+  { id: "keyPlayer", label: "Key Player" },
+  { id: "starter", label: "Starter" },
+  { id: "rotation", label: "Rotation Player" },
+];
+
+export const INSUFFICIENT_FUNDS_MESSAGE = "Declined Due To Insufficient Funds";
+export const REGISTER_NOTICE =
+  "Please note that if a club offers this player a bigger wage, better squad number and better squad role they are likely not to renew the contract with your club.";
+export const EXPIRED_MESSAGE = "This player's contract has expired and has left the club as a free agent.";
+
+const DAY_MS = 86_400_000;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+export function squadRoleLabel(id) {
+  return SQUAD_ROLES.find((r) => r.id === id)?.label || "Rotation Player";
+}
+
+/* ─── Derived values (exact formulas from the contract) ───────────────── */
+export function isComplete(p) {
+  if (!p) return false;
+  return !!String(p.name || "").trim() && Number(p.squadNumber) > 0 && Number(p.wagePerSeason) > 0 && Number(p.value) > 0;
+}
+
+export function isRegistered(p, now = Date.now()) {
+  return isComplete(p) && !!p.contract?.signedAt && now < Number(p.contract.expiresAt);
+}
+
+export function isExpired(p, now = Date.now()) {
+  return !!p?.contract?.signedAt && now >= Number(p.contract.expiresAt);
+}
+
+export function daysLeft(p, now = Date.now()) {
+  if (!p?.contract?.expiresAt) return 0;
+  return Math.ceil((Number(p.contract.expiresAt) - now) / DAY_MS);
+}
+
+// "invalid" | "ready" | "registered" | "expired"
+export function getStatus(p, now = Date.now()) {
+  if (isExpired(p, now)) return "expired";
+  if (isRegistered(p, now)) return "registered";
+  if (isComplete(p)) return "ready";
+  return "invalid";
+}
+
+export const STATUS_LABELS = {
+  invalid: "Invalid",
+  ready: "Ready to Register",
+  registered: "Registered",
+  expired: "Contract Expired",
+};
+
+/* ─── Squad views ─────────────────────────────────────────────────────── */
+// Expired players are left out of slots, counts and totals.
+export function activePlayers(players, now = Date.now()) {
+  return (players || []).filter((p) => p && !isExpired(p, now));
+}
+
+export function expiredPlayers(players, now = Date.now()) {
+  return (players || []).filter((p) => p && isExpired(p, now));
+}
+
+export function squadCounts(players, now = Date.now()) {
+  const active = activePlayers(players, now);
+  return {
+    starting: active.filter((p) => p.role === "starting").length,
+    bench: active.filter((p) => p.role === "bench").length,
+    reserve: active.filter((p) => p.role === "reserve").length,
+    total: active.length,
+    registered: active.filter((p) => isRegistered(p, now)).length,
+    expired: expiredPlayers(players, now).length,
+  };
+}
+
+// Total wages per season and total value, from signed, unexpired contracts only.
+export function squadTotals(players, now = Date.now()) {
+  const reg = (players || []).filter((p) => isRegistered(p, now));
+  return {
+    wagesPerSeason: reg.reduce((s, p) => s + (Number(p.wagePerSeason) || 0), 0),
+    value: reg.reduce((s, p) => s + (Number(p.value) || 0), 0),
+    registeredCount: reg.length,
+  };
+}
+
+/* ─── Squad-role limits ───────────────────────────────────────────────── */
+// Would giving `squadRole` to player `playerId` break a limit? The player being
+// edited is excluded from the count so re-saving the same role is fine.
+export function checkRoleLimit(players, playerId, squadRole, now = Date.now()) {
+  const limit = ROLE_LIMITS[squadRole];
+  if (limit === undefined || limit === Infinity) return { ok: true, message: "" };
+  const used = activePlayers(players, now).filter((p) => p.id !== playerId && (p.squadRole || "rotation") === squadRole).length;
+  if (used >= limit) {
+    const names = { captain: "captain", viceCaptain: "vice captain", keyPlayer: "key players", starter: "starters" };
+    return { ok: false, message: `Only ${limit} ${names[squadRole]} allowed. Change another player's role first.` };
+  }
+  return { ok: true, message: "" };
+}
+
+// Squad numbers must be unique inside a club, 1 to 99.
+export function checkSquadNumber(players, playerId, squadNumber, now = Date.now()) {
+  const n = Number(squadNumber);
+  if (!Number.isInteger(n) || n < 1 || n > 99) return { ok: false, message: "Squad number must be between 1 and 99." };
+  const clash = activePlayers(players, now).find((p) => p.id !== playerId && Number(p.squadNumber) === n);
+  if (clash) return { ok: false, message: `Squad number ${n} is already used by ${clash.name || "another player"}.` };
+  return { ok: true, message: "" };
+}
+
+/* ─── Money ───────────────────────────────────────────────────────────── */
+function txPath(team) {
+  return `career_team_management/${team}/finance/transactions`;
+}
+
+// Balance = income − expense. NOT clamped at 0, it can be negative.
+export async function getTeamBalance(team) {
+  const snap = await get(ref(db, txPath(team)));
+  const data = snap.val();
+  if (!data) return 0;
+  return Object.values(data).reduce((sum, tx) => {
+    const amt = Number(tx?.amount) || 0;
+    return tx?.type === "income" ? sum + amt : sum - amt;
+  }, 0);
+}
+
+// Builds a transaction in the existing shape.
+export function buildExpenseTx({ category, source, amount, sentBy, extra = {} }) {
+  const now = new Date();
+  return {
+    type: "expense",
+    category,
+    source,
+    amount,
+    month: MONTHS[now.getMonth()],
+    monthIndex: now.getMonth(),
+    year: now.getFullYear(),
+    createdAt: now.getTime(),
+    sentBy,
+    ...extra,
+  };
+}
+
+// Charge a club.
+//  • Manual charges (signing, renewing) are DECLINED if the balance can't cover them.
+//  • Automated ones (fines, season wages) pass { allowNegative: true } and may go below zero.
+// Returns { ok, message, balance }.
+export async function chargeTeam(team, { amount, category, source, sentBy = "System", allowNegative = false, id = null, extra = {} }) {
+  const amt = Number(amount) || 0;
+  if (amt <= 0) return { ok: true, message: "Nothing to charge.", balance: await getTeamBalance(team) };
+  const balance = await getTeamBalance(team);
+  if (!allowNegative && balance < amt) return { ok: false, message: INSUFFICIENT_FUNDS_MESSAGE, balance };
+  const tx = buildExpenseTx({ category, source, amount: amt, sentBy, extra });
+  const key = id || push(ref(db, txPath(team))).key;
+  await update(ref(db), { [`${txPath(team)}/${key}`]: tx });
+  return { ok: true, message: "Charged.", balance: balance - amt };
+}
+
+/* ─── Contracts ───────────────────────────────────────────────────────── */
+function squadPath(team) {
+  return `career_team_management/${team}/squad`;
+}
+
+async function loadPlayer(team, playerId) {
+  const snap = await get(ref(db, `${squadPath(team)}/${playerId}`));
+  return snap.val();
+}
+
+// First signing is free and happens once. `by` is "manager" or "admin".
+export async function signContract(team, playerId, by = "manager") {
+  try {
+    const p = await loadPlayer(team, playerId);
+    if (!p) return { ok: false, message: "Player not found." };
+    if (p.contract?.signedAt) return { ok: false, message: "This contract is already signed." };
+    if (!isComplete(p)) return { ok: false, message: "Fill in name, squad number, wage per season and value first." };
+
+    const now = Date.now();
+    if (FIRST_SIGNING_FEE > 0) {
+      const charged = await chargeTeam(team, { amount: FIRST_SIGNING_FEE, category: "Player Wages", source: p.name, sentBy: by });
+      if (!charged.ok) return charged;
+    }
+    // Transaction so two people tapping Sign at once can't both succeed.
+    const result = await runTransaction(ref(db, `${squadPath(team)}/${playerId}/contract`), (cur) => {
+      if (cur) return; // already signed, abort
+      return { signedAt: now, expiresAt: now + CONTRACT_DAYS * DAY_MS, renewals: 0, signedBy: by === "admin" ? "admin" : "manager" };
+    });
+    if (!result.committed) return { ok: false, message: "This contract is already signed." };
+    return { ok: true, message: "Contract signed.", contract: result.snapshot.val() };
+  } catch (e) {
+    console.error("signContract failed:", e);
+    return { ok: false, message: "Could not sign the contract: " + e.message };
+  }
+}
+
+// Renew ONE active contract. The fee is charged only when this function runs
+// (the user finished and signed); cancelling the sheet never calls it.
+export async function renewContract(team, playerId, { name, by = "manager" } = {}) {
+  try {
+    const p = await loadPlayer(team, playerId);
+    if (!p) return { ok: false, message: "Player not found." };
+    const now = Date.now();
+    if (isExpired(p, now)) return { ok: false, message: EXPIRED_MESSAGE };
+    if (!isRegistered(p, now)) return { ok: false, message: "Only active contracts can be renewed." };
+
+    const finalName = String(name ?? p.name).trim() || p.name;
+    const balance = await getTeamBalance(team);
+    if (balance < RENEWAL_FEE) return { ok: false, message: INSUFFICIENT_FUNDS_MESSAGE };
+
+    const key = push(ref(db, txPath(team))).key;
+    const base = `${squadPath(team)}/${playerId}`;
+    await update(ref(db), {
+      [`${base}/name`]: finalName,
+      [`${base}/contract/expiresAt`]: now + CONTRACT_DAYS * DAY_MS,
+      [`${base}/contract/renewals`]: (Number(p.contract.renewals) || 0) + 1,
+      [`${txPath(team)}/${key}`]: buildExpenseTx({ category: "Contract Renewal", source: finalName, amount: RENEWAL_FEE, sentBy: by }),
+    });
+    return { ok: true, message: "Contract renewed for 30 days.", balance: balance - RENEWAL_FEE };
+  } catch (e) {
+    console.error("renewContract failed:", e);
+    return { ok: false, message: "Could not renew the contract: " + e.message };
+  }
+}
+
+// Renew every registered contract with 0 < daysLeft <= withinDays, one total,
+// ALL OR NOTHING. Called by Phase 2 (contract reminder → Yes).
+// Returns { ok, count, total, message }.
+export async function renewExpiring(team, { withinDays = REMINDER_DAYS, by = "manager" } = {}) {
+  try {
+    const snap = await get(ref(db, squadPath(team)));
+    const players = Object.values(snap.val() || {});
+    const now = Date.now();
+    const due = players.filter((p) => isRegistered(p, now) && daysLeft(p, now) > 0 && daysLeft(p, now) <= withinDays);
+    const count = due.length;
+    const total = count * RENEWAL_FEE;
+    if (count === 0) return { ok: true, count: 0, total: 0, message: "No contracts are about to expire." };
+
+    const balance = await getTeamBalance(team);
+    if (balance < total) return { ok: false, count, total, message: INSUFFICIENT_FUNDS_MESSAGE };
+
+    const updates = {};
+    const newExpiry = now + CONTRACT_DAYS * DAY_MS;
+    due.forEach((p) => {
+      updates[`${squadPath(team)}/${p.id}/contract/expiresAt`] = newExpiry;
+      updates[`${squadPath(team)}/${p.id}/contract/renewals`] = (Number(p.contract.renewals) || 0) + 1;
+    });
+    const names = due.map((p) => p.name);
+    const source = count <= 3 ? names.join(", ") : `${count} players`;
+    const key = push(ref(db, txPath(team))).key;
+    updates[`${txPath(team)}/${key}`] = buildExpenseTx({ category: "Contract Renewal", source, amount: total, sentBy: by });
+    await update(ref(db), updates);
+    return { ok: true, count, total, message: `Renewed ${count} contract${count === 1 ? "" : "s"} for 30 days.` };
+  } catch (e) {
+    console.error("renewExpiring failed:", e);
+    return { ok: false, count: 0, total: 0, message: "Could not renew contracts: " + e.message };
+  }
+}
+
+/* ─── Swapping ────────────────────────────────────────────────────────── */
+// The two players exchange role (section) + slotIndex in ONE multi-path
+// update, even across Starting / Bench / Reserve. Counts never change.
+export async function swapPlayers(team, a, b) {
+  if (!a?.id || !b?.id || a.id === b.id) return { ok: false, message: "Pick a different player." };
+  const base = squadPath(team);
+  await update(ref(db), {
+    [`${base}/${a.id}/role`]: b.role,
+    [`${base}/${a.id}/slotIndex`]: b.slotIndex,
+    [`${base}/${b.id}/role`]: a.role,
+    [`${base}/${b.id}/slotIndex`]: a.slotIndex,
+  });
+  return { ok: true, message: "Players swapped." };
+}
+
+// Move a player into an EMPTY Starting / Bench slot.
+export async function movePlayerToSlot(team, player, role, slotIndex) {
+  if (!player?.id || (role !== "starting" && role !== "bench")) return { ok: false, message: "Pick an empty slot." };
+  const base = squadPath(team);
+  await update(ref(db), {
+    [`${base}/${player.id}/role`]: role,
+    [`${base}/${player.id}/slotIndex`]: slotIndex,
+  });
+  return { ok: true, message: "Player moved." };
+}
