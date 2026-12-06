@@ -179,7 +179,9 @@ export default function SquadPage() {
     setPlayersLoaded(false);
     const unsub = onValue(ref(db, teamPath), snap => {
       const data = snap.val();
-      setPlayers(data ? Object.entries(data).map(([key, v]) => ({ ...v, id: v.id || key })) : []);
+      // The database key is the player's identity. A stored `id` field can be stale (transfers copy the
+      // seller's record, id included), and using it would read, save and delete the wrong path.
+      setPlayers(data ? Object.entries(data).map(([key, v]) => ({ ...v, id: key })) : []);
       setPlayersLoaded(true);
     }, () => setPlayersLoaded(true));
     return () => unsub();
@@ -225,6 +227,21 @@ export default function SquadPage() {
   const counts = squadCounts(players, now);
   const totals = squadTotals(players, now);
   const currentManager = allManagers.find(m => m.team === team);
+
+  // Players that count towards the squad but are not drawn in any slot: no section, a slot that is
+  // out of range or already taken by someone else (this happens to players copied in by a transfer).
+  const unplacedPlayers = (() => {
+    const out = active.filter(p => p.role !== "starting" && p.role !== "bench" && p.role !== "reserve");
+    for (const [list, size] of [[startingPlayers, STARTING_SLOTS.length], [benchPlayers, BENCH_SLOTS.length]]) {
+      const taken = new Set();
+      for (const p of list) {
+        const i = p.slotIndex;
+        if (Number.isInteger(i) && i >= 0 && i < size && !taken.has(i)) taken.add(i);
+        else out.push(p);
+      }
+    }
+    return out.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  })();
 
   const reserveFull = counts.reserve >= RESERVE_MAX;
   const squadFull = counts.total >= SQUAD_MAX;
@@ -586,6 +603,24 @@ export default function SquadPage() {
                 </div>
               )}
             </SectionCard>
+
+            {/* Unplaced players: counted in the squad but not in any slot. Tap one to move, edit or delete it. */}
+            {unplacedPlayers.length > 0 && (
+              <SectionCard title="Unplaced Players" chip={`${unplacedPlayers.length}`} chipOk={false}>
+                <div style={{ color: "rgba(255,255,255,0.55)", fontSize: "1.5rem", marginBottom: "14px", lineHeight: 1.5 }}>
+                  These players are in your squad but have no free slot (it is taken or missing). Tap one, then Swap to move them onto an empty slot, or Edit to change or delete them.
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                  {unplacedPlayers.map(p => (
+                    <SquadPlayerCard
+                      key={p.id} player={p} variant="slot" now={now}
+                      expanded={expandedId === p.id} swapActive={swapActive} isSwapSource={swapSource?.id === p.id}
+                      onTap={handleTapPlayer} onSwap={startSwap} onReview={openReview}
+                    />
+                  ))}
+                </div>
+              </SectionCard>
+            )}
 
             {/* Expired Contracts: left the club as free agents, not counted anywhere */}
             <SectionCard title="Expired Contracts" chip={`${expiredList.length}`} chipOk={false}>
