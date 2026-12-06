@@ -4,6 +4,7 @@ import { useAdmin } from "../context/AdminContext";
 import { db, PATHS } from "../firebase";
 import { ref, set, push, remove, onValue, get } from "firebase/database";
 import { uploadToImgBB } from "../utils/imgUpload";
+import { listenCurrentSeason, changeSeason } from "../utils/seasonWages";
 import SideMenu from "./SideMenu";
 import LeagueGrid from "./LeagueGrid";
 import Modal from "./Modal";
@@ -12,11 +13,6 @@ import ResultsHistoryModal from "../modals/ResultsHistoryModal";
 import PendingFixturesModal from "../modals/PendingFixturesModal";
 import AddTeamModal from "../modals/AddTeamModal";
 import LeagueAdminSettingsModal from "../modals/LeagueAdminSettingsModal";
-
-function getSASTDateString() {
-  const formatter = new Intl.DateTimeFormat("en-ZA", { timeZone: "Africa/Johannesburg", weekday: "long", day: "numeric", month: "long", year: "numeric" });
-  return formatter.format(new Date());
-}
 
 const TRANSFER_TABS = ["topTargets", "listed", "scouts", "signings", "auction"];
 const TAB_LABELS = { topTargets: "Top Targets", listed: "Listed", scouts: "Scouts", signings: "Signings", auction: "Auction" };
@@ -35,6 +31,15 @@ export default function Navbar({ tokyoMenuItems, leagueMenuProps } = {}) {
   // Install prompt state
   const [installPrompt, setInstallPrompt] = useState(null);
   const [isInstalled, setIsInstalled] = useState(false);
+
+  // Global season (shown to everyone, editable by the admin)
+  const [season, setSeason] = useState(null);
+  const [seasonModalOpen, setSeasonModalOpen] = useState(false);
+  const [seasonStage, setSeasonStage] = useState("edit"); // "edit" | "confirm" | "done"
+  const [seasonInput, setSeasonInput] = useState("");
+  const [seasonSaving, setSeasonSaving] = useState(false);
+  const [seasonMessage, setSeasonMessage] = useState("");
+  const [seasonError, setSeasonError] = useState("");
 
   // Modals
   const [addPlayerOpen, setAddPlayerOpen] = useState(false);
@@ -139,6 +144,36 @@ export default function Navbar({ tokyoMenuItems, leagueMenuProps } = {}) {
   }
 
   // ──────────────────────────────────────────────────────────────────────────
+
+  // ── Season ──────────────────────────────────────────────────────────────
+  useEffect(() => {
+    const unsub = listenCurrentSeason(setSeason);
+    return () => unsub();
+  }, []);
+
+  function openSeasonModal() {
+    setSeasonInput(season || "");
+    setSeasonStage("edit");
+    setSeasonError("");
+    setSeasonMessage("");
+    setSeasonModalOpen(true);
+  }
+
+  function handleSeasonSave() {
+    const v = seasonInput.trim();
+    if (!/^\d+$/.test(v) || Number(v) < 1) { setSeasonError("Enter a season number, for example 4."); return; }
+    setSeasonError("");
+    setSeasonStage("confirm"); // warning first, nothing is charged yet
+  }
+
+  async function handleSeasonConfirm() {
+    setSeasonSaving(true);
+    setSeasonError("");
+    const res = await changeSeason(String(Number(seasonInput.trim())), { by: "Admin" });
+    setSeasonSaving(false);
+    if (res.ok) { setSeasonMessage(res.message); setSeasonStage("done"); }
+    else setSeasonError(res.message);
+  }
 
   useEffect(() => {
     if (!isTransferPage) return;
@@ -292,8 +327,6 @@ export default function Navbar({ tokyoMenuItems, leagueMenuProps } = {}) {
     { icon: transferWindowOpen ? "🟢" : "🔴", label: `Transfer Window (${transferWindowOpen ? "Open" : "Closed"})`, action: () => { setWindowStatusOpen(true); setPlusOpen(false); } },
   ];
 
-  const sastDate = getSASTDateString();
-
   return (
     <>
       <nav style={{ background: "linear-gradient(90deg, #FF1493, #FF69B4)", padding: "0 1.2rem", height: "128px", display: "flex", justifyContent: "space-between", alignItems: "center", position: "sticky", top: 0, zIndex: 500, boxShadow: "0 4px 20px rgba(255,20,147,0.4)" }}>
@@ -332,8 +365,20 @@ export default function Navbar({ tokyoMenuItems, leagueMenuProps } = {}) {
               ⬇️ Install App
             </button>
           ) : (
-            <div style={{ color: "#fff", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.8rem", fontWeight: "bold", letterSpacing: "2px", whiteSpace: "nowrap" }}>
-              {sastDate}
+            <div style={{ display: "inline-flex", alignItems: "center", gap: "12px" }}>
+              <div style={{ color: "#fff", fontFamily: "'Bebas Neue', sans-serif", fontSize: "2.4rem", fontWeight: "bold", letterSpacing: "3px", whiteSpace: "nowrap" }}>
+                SEASON {season ?? "—"}
+              </div>
+              {isAdmin && (
+                <button
+                  onClick={openSeasonModal}
+                  aria-label="Edit season"
+                  title="Edit season"
+                  style={{ background: "rgba(0,0,51,0.7)", border: "1.5px solid rgba(255,255,255,0.4)", color: "#fff", width: "52px", height: "52px", borderRadius: "14px", cursor: "pointer", fontSize: "1.6rem", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "inherit" }}
+                >
+                  ✏️
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -412,6 +457,52 @@ export default function Navbar({ tokyoMenuItems, leagueMenuProps } = {}) {
 
       <Modal active={addPlayerOpen} onClose={() => setAddPlayerOpen(false)}>
         <AddPlayerModal onClose={() => setAddPlayerOpen(false)} />
+      </Modal>
+
+      {/* Change season (admin) */}
+      <Modal active={seasonModalOpen} onClose={() => { if (!seasonSaving) setSeasonModalOpen(false); }}>
+        <h3 style={{ color: "#FF1493", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.8rem", marginBottom: "16px", letterSpacing: "2px" }}>📅 Season</h3>
+
+        {seasonStage === "edit" && (
+          <>
+            <label style={{ color: "rgba(255,255,255,0.5)", fontSize: "0.75rem", display: "block", marginBottom: "4px" }}>Season number</label>
+            <input
+              value={seasonInput}
+              inputMode="numeric"
+              onChange={e => { setSeasonInput(e.target.value.replace(/[^0-9]/g, "").slice(0, 3)); setSeasonError(""); }}
+              placeholder="e.g. 4"
+              style={inputStyle}
+            />
+            {seasonError && <div style={{ color: "#ff6b6b", marginBottom: "12px" }}>{seasonError}</div>}
+            <div style={{ display: "flex", gap: "12px" }}>
+              <button onClick={handleSeasonSave} disabled={!seasonInput.trim()} style={{ flex: 1, padding: "14px", background: "#FF1493", border: "none", borderRadius: "12px", color: "#fff", fontWeight: 700, cursor: "pointer", opacity: !seasonInput.trim() ? 0.5 : 1 }}>Save</button>
+              <button onClick={() => setSeasonModalOpen(false)} style={{ flex: 1, padding: "14px", background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,20,147,0.3)", borderRadius: "12px", color: "#fff", cursor: "pointer" }}>Cancel</button>
+            </div>
+          </>
+        )}
+
+        {seasonStage === "confirm" && (
+          <>
+            <div style={{ background: "rgba(255,170,0,0.12)", border: "1px solid rgba(255,170,0,0.5)", borderRadius: "14px", padding: "20px", marginBottom: "16px", color: "#ffcc66", lineHeight: 1.5 }}>
+              ⚠️ Changing the season deducts each club's total player wages for the season from its balance and cannot be undone.
+              <div style={{ color: "rgba(255,255,255,0.7)", marginTop: "10px" }}>
+                Moving to Season {Number(seasonInput)}. If wages were already charged for this season, nothing is deducted.
+              </div>
+            </div>
+            {seasonError && <div style={{ color: "#ff6b6b", marginBottom: "12px" }}>{seasonError}</div>}
+            <div style={{ display: "flex", gap: "12px" }}>
+              <button onClick={handleSeasonConfirm} disabled={seasonSaving} style={{ flex: 1, padding: "14px", background: "#cc0066", border: "none", borderRadius: "12px", color: "#fff", fontWeight: 700, cursor: seasonSaving ? "not-allowed" : "pointer", opacity: seasonSaving ? 0.6 : 1 }}>{seasonSaving ? "Working..." : "Confirm"}</button>
+              <button onClick={() => { setSeasonStage("edit"); setSeasonError(""); }} disabled={seasonSaving} style={{ flex: 1, padding: "14px", background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,20,147,0.3)", borderRadius: "12px", color: "#fff", cursor: "pointer" }}>Back</button>
+            </div>
+          </>
+        )}
+
+        {seasonStage === "done" && (
+          <>
+            <div style={{ background: "rgba(0,255,136,0.1)", border: "1px solid rgba(0,255,136,0.35)", borderRadius: "14px", padding: "20px", marginBottom: "16px", color: "#00ff88" }}>{seasonMessage}</div>
+            <button onClick={() => setSeasonModalOpen(false)} style={{ width: "100%", padding: "14px", background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,20,147,0.3)", borderRadius: "12px", color: "#fff", cursor: "pointer" }}>Close</button>
+          </>
+        )}
       </Modal>
 
       {/* Add Transfer Slide */}
