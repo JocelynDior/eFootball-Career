@@ -7,6 +7,11 @@
 // Changing to a season that has NOT been charged before deducts each club's
 // total player wages for that season, once, as ONE expense transaction.
 // Switching to the same or an already-charged season only switches, no charge.
+//
+// Players signed with a daily wage record (contract.wageBilling === "daily") are
+// already billed every day, so this charge skips them. It still covers players
+// signed before daily wages existed, and players whose contract was renewed
+// (the daily record covers the first 90 days only).
 // ─────────────────────────────────────────────────────────────────────────
 import { db, PATHS } from "../firebase";
 import { ref, get, set, update, remove, onValue, runTransaction } from "firebase/database";
@@ -30,8 +35,15 @@ export function listenCurrentSeason(callback) {
   });
 }
 
+// Paid by a running daily wage record, so not part of the season-change charge.
+function onDailyWage(p) {
+  return p.contract?.wageBilling === "daily" && !(Number(p.contract?.renewals) > 0);
+}
+
 function squadWages(players, now) {
-  return players.filter((p) => isRegistered(p, now)).reduce((sum, p) => sum + (Number(p.wagePerSeason) || 0), 0);
+  return players
+    .filter((p) => isRegistered(p, now) && !onDailyWage(p))
+    .reduce((sum, p) => sum + (Number(p.wagePerSeason) || 0), 0);
 }
 
 // Returns { ok, season, charged, totals: [{ team, total }], errors: [{ team, message }], message }.
