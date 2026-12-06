@@ -1,19 +1,23 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import ReactDOM from "react-dom";
 import { db, PATHS } from "../firebase";
-import { ref, set, onValue, remove, push, update, get } from "firebase/database";
+import { ref, onValue, update, get } from "firebase/database";
 import { useAdmin } from "../context/AdminContext";
-import { uploadToImgBB } from "../utils/imgUpload";
-import { checkSquadCompleteness, describeMissing, getSquadFinesSettings, FINE_AMOUNT } from "../utils/squadFines";
+import {
+  STARTING_COUNT, BENCH_COUNT, RESERVE_MAX, SQUAD_MAX, MIN_REGISTERED, RENEWAL_FEE,
+  activePlayers, expiredPlayers, squadCounts, squadTotals, swapPlayers, movePlayerToSlot,
+} from "../utils/squadContracts";
+import { getSquadFinesSettings, FINE_AMOUNT } from "../utils/squadFines";
 import Navbar from "../components/Navbar";
 import BackgroundVideo from "../components/BackgroundVideo";
 import TabBar from "../components/TabBar";
 import InlineSpinner from "../components/InlineSpinner";
+import SquadPlayerCard from "../components/SquadPlayerCard";
+import PlayerContractModal from "../modals/PlayerContractModal";
 
-const POSITIONS = ["GK","LB","CB","RB","LWB","RWB","CDM","CM","CAM","LM","RM","LW","RW","CF","ST"];
 const STARTING_SLOTS = ["GK","RB","CB","CB","LB","CDM","CM","CM","RW","ST","LW"];
-const BENCH_SLOTS = ["GK","DEF","DEF","MID","MID","MID","MID","ATT","ATT","ATT","SUB","SUB"];
+// Trimmed from 12 to 11 slots.
+const BENCH_SLOTS = ["GK","DEF","DEF","MID","MID","MID","MID","ATT","ATT","ATT","SUB"];
 
 const SQUAD_TABS = [
   { id: "squad", label: "SQUAD" },
@@ -28,367 +32,24 @@ const GLASS = {
   border: "1px solid rgba(255,255,255,0.08)",
 };
 
-const inputStyle = {
-  width: "100%",
-  padding: "28px 36px",
-  background: "rgba(255,255,255,0.06)",
-  border: "1px solid rgba(255,255,255,0.15)",
-  borderRadius: "12px",
-  color: "#fff",
-  fontFamily: "inherit",
-  fontSize: "2rem",
-  outline: "none",
-  boxSizing: "border-box",
-};
+const money = (n) => `€${Number(n || 0).toLocaleString("en-US")}`;
 
-const labelStyle = {
-  color: "rgba(255,255,255,0.65)",
-  fontSize: "1.7rem",
-  display: "block",
-  marginBottom: "8px",
-  textTransform: "uppercase",
-  letterSpacing: "0.8px",
-  fontWeight: 700,
-};
-
-// ── Player Popup ──────────────────────────────────────────────────────────────
-function PlayerSlotPopup({ slotIndex, role, existingPlayer, allPlayers, teamPath, team, isAdmin, onClose }) {
-  const [name, setName] = useState(existingPlayer?.name || "");
-  const [position, setPosition] = useState(existingPlayer?.position || "");
-  const [roleSelection, setRoleSelection] = useState(role);
-  const [saving, setSaving] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [error, setError] = useState("");
-
-  const isLoanedOut = existingPlayer?.loanStatus === "out";
-  const isLoanedIn = existingPlayer?.loanStatus === "in";
-
-  async function handleSave() {
-    if (isLoanedOut) { onClose(); return; }
-    if (!name.trim()) { setError("Player name is required."); return; }
-    if (!position) { setError("Please select a position."); return; }
-
-    let finalRole = role;
-    let finalSlotIndex = slotIndex;
-    if (isLoanedIn && roleSelection !== role) {
-      finalRole = roleSelection;
-      const targetPlayers = allPlayers.filter(p => p.role === finalRole && p.id !== existingPlayer?.id);
-      if (finalRole === "starting") {
-        const occupiedSlots = targetPlayers.map(p => p.slotIndex);
-        for (let i = 0; i < STARTING_SLOTS.length; i++) {
-          if (!occupiedSlots.includes(i)) { finalSlotIndex = i; break; }
-        }
-      } else if (finalRole === "bench") {
-        const occupiedSlots = targetPlayers.map(p => p.slotIndex);
-        for (let i = 0; i < BENCH_SLOTS.length; i++) {
-          if (!occupiedSlots.includes(i)) { finalSlotIndex = i; break; }
-        }
-      } else {
-        const maxSlot = targetPlayers.reduce((max, p) => Math.max(max, p.slotIndex || 0), -1);
-        finalSlotIndex = maxSlot + 1;
-      }
-    }
-
-    setSaving(true); setError("");
-    try {
-      const playerId = existingPlayer?.id || `${role}_${slotIndex}_${Date.now()}`;
-      const updates = {
-        id: playerId,
-        name: name.trim(),
-        position,
-        role: finalRole,
-        slotIndex: finalSlotIndex,
-      };
-      if (existingPlayer?.loanStatus) {
-        updates.loanStatus = existingPlayer.loanStatus;
-        if (existingPlayer.loanClub) updates.loanClub = existingPlayer.loanClub;
-        if (existingPlayer.loanFrom) updates.loanFrom = existingPlayer.loanFrom;
-      }
-      await set(ref(db, `${teamPath}/${playerId}`), updates);
-      onClose();
-    } catch (e) { setError("Save failed: " + e.message); }
-    setSaving(false);
-  }
-
-  async function handleDelete() {
-    if (!existingPlayer?.id || isLoanedOut || !isAdmin) return;
-    if (!window.confirm("Remove this player?")) return;
-    setDeleting(true);
-    try { await remove(ref(db, `${teamPath}/${existingPlayer.id}`)); onClose(); }
-    catch (e) { setError("Delete failed: " + e.message); }
-    setDeleting(false);
-  }
-
-  return ReactDOM.createPortal(
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.88)", zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center", padding: "20px", fontFamily: "'Inter', sans-serif" }} onClick={onClose}>
-      <div style={{ background: "#0a0015", border: "1px solid rgba(255,255,255,0.1)", borderRadius: "24px", padding: "64px", maxWidth: "960px", width: "100%", position: "relative", maxHeight: "90vh", overflowY: "auto" }} onClick={e => e.stopPropagation()}>
-        <button onClick={onClose} style={{ position: "absolute", top: "14px", right: "14px", background: "rgba(255,255,255,0.1)", border: "none", color: "#fff", borderRadius: "50%", width: "64px", height: "64px", cursor: "pointer", fontSize: "1rem" }}>✕</button>
-
-        {isLoanedOut && <div style={{ background: "rgba(255,170,0,0.15)", border: "1px solid #ffaa44", borderRadius: "12px", padding: "16px 20px", marginBottom: "20px", color: "#ffaa44", fontSize: "2rem", fontWeight: 700 }}>🔁 On Loan to {existingPlayer.loanClub || "another club"}</div>}
-        {isLoanedIn && <div style={{ background: "rgba(255,170,0,0.15)", border: "1px solid #ffaa44", borderRadius: "12px", padding: "16px 20px", marginBottom: "20px", color: "#ffaa44", fontSize: "2rem", fontWeight: 700 }}>🔁 On Loan from {existingPlayer.loanFrom || "another club"}</div>}
-
-        <div style={{ color: "#fff", fontFamily: "'Bebas Neue', sans-serif", fontSize: "3.6rem", letterSpacing: "2px", marginBottom: "6px" }}>
-          {existingPlayer ? (isLoanedOut ? "LOANED OUT" : "EDIT PLAYER") : "ADD PLAYER"}
-        </div>
-        <div style={{ color: "rgba(255,255,255,0.35)", fontSize: "1.7rem", marginBottom: "28px", textTransform: "uppercase", letterSpacing: "1px" }}>
-          {role === "starting" ? `Starting XI · Slot ${slotIndex + 1}` : role === "bench" ? `Bench · Slot ${slotIndex + 1}` : `Reserve · Slot ${slotIndex + 1}`}
-        </div>
-
-        <div style={{ marginBottom: "16px" }}>
-          <label style={labelStyle}>Player Name</label>
-          <input value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Kylian Mbappe" style={inputStyle} disabled={isLoanedOut} />
-        </div>
-
-        <div style={{ marginBottom: "20px" }}>
-          <label style={labelStyle}>Position</label>
-          <select value={position} onChange={e => setPosition(e.target.value)} style={{ ...inputStyle, cursor: isLoanedOut ? "default" : "pointer" }} disabled={isLoanedOut}>
-            <option value="">Select...</option>
-            {POSITIONS.map(p => <option key={p} value={p}>{p}</option>)}
-          </select>
-        </div>
-
-        {isLoanedIn && (
-          <div style={{ marginBottom: "20px" }}>
-            <label style={labelStyle}>Assign Squad Role</label>
-            <select value={roleSelection} onChange={e => setRoleSelection(e.target.value)} style={{ ...inputStyle, cursor: "pointer" }}>
-              <option value="reserve">Reserve</option>
-              <option value="bench">Bench</option>
-              <option value="starting">Starting</option>
-            </select>
-          </div>
-        )}
-
-        {error && <div style={{ color: "#ff6b6b", fontSize: "1.8rem", marginBottom: "14px", padding: "10px", background: "rgba(255,0,0,0.1)", borderRadius: "10px" }}>{error}</div>}
-
-        <div style={{ display: "flex", gap: "10px" }}>
-          {!isLoanedOut && (
-            <button onClick={handleSave} disabled={saving} style={{ flex: 2, padding: "14px", background: "rgba(255,255,255,0.12)", border: "1px solid rgba(255,255,255,0.2)", borderRadius: "12px", color: "#fff", fontWeight: 700, fontSize: "2rem", cursor: saving ? "not-allowed" : "pointer", opacity: saving ? 0.7 : 1 }}>
-              {saving ? "Saving..." : "💾 Save"}
-            </button>
-          )}
-          {existingPlayer && !isLoanedOut && isAdmin && (
-            <button onClick={handleDelete} disabled={deleting} style={{ flex: 1, padding: "14px", background: "rgba(255,50,50,0.15)", border: "1px solid rgba(255,50,50,0.4)", borderRadius: "12px", color: "#ff6b6b", fontWeight: 700, fontSize: "2rem", cursor: deleting ? "not-allowed" : "pointer" }}>
-              {deleting ? "..." : "🗑️"}
-            </button>
-          )}
-          <button onClick={onClose} style={{ flex: 1, padding: "14px", background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: "12px", color: "#fff", fontSize: "2rem", cursor: "pointer" }}>
-            {isLoanedOut ? "Close" : "Cancel"}
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body
-  );
-}
-
-// ── Player Slot Row ───────────────────────────────────────────────────────────
-function PlayerSlot({ index, role, player, label, allPlayers, teamPath, team, isAdmin }) {
-  const [open, setOpen] = useState(false);
-  const isLoanedOut = player?.loanStatus === "out";
-  const isLoanedIn = player?.loanStatus === "in";
-  const canOpen = true;
-
-  let loanLabel = null;
-  if (isLoanedOut) loanLabel = <span style={{ color: "#ffaa44", fontWeight: 700, fontSize: "1.6rem", marginLeft: "10px" }}>🔁 On Loan to {player.loanClub || "..."}</span>;
-  else if (isLoanedIn) loanLabel = <span style={{ color: "#ffaa44", fontWeight: 700, fontSize: "1.6rem", marginLeft: "10px" }}>🔁 On Loan from {player.loanFrom || "..."}</span>;
-
-  return (
-    <>
-      <div
-        onClick={() => canOpen && setOpen(true)}
-        style={{
-          display: "flex", alignItems: "center", gap: "14px", padding: "14px 18px",
-          background: player ? (isLoanedOut ? "rgba(255,170,0,0.08)" : "rgba(255,255,255,0.05)") : "rgba(255,255,255,0.02)",
-          border: player ? (isLoanedOut ? "1px solid rgba(255,170,0,0.4)" : "1px solid rgba(255,255,255,0.1)") : "1px solid rgba(255,255,255,0.07)",
-          borderRadius: "14px", cursor: canOpen ? "pointer" : "default", transition: "all 0.2s",
-        }}
-        onMouseOver={e => { if (!canOpen) return; e.currentTarget.style.borderColor = "rgba(255,255,255,0.25)"; e.currentTarget.style.background = player ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.05)"; }}
-        onMouseOut={e => { if (!canOpen) return; e.currentTarget.style.borderColor = player ? (isLoanedOut ? "rgba(255,170,0,0.4)" : "rgba(255,255,255,0.1)") : "rgba(255,255,255,0.07)"; e.currentTarget.style.background = player ? (isLoanedOut ? "rgba(255,170,0,0.08)" : "rgba(255,255,255,0.05)") : "rgba(255,255,255,0.02)"; }}
-      >
-        <div style={{ width: "42px", height: "36px", flexShrink: 0, background: player ? (isLoanedOut ? "#ffaa44" : "rgba(255,255,255,0.12)") : "rgba(255,255,255,0.04)", border: player ? "none" : "1px dashed rgba(255,255,255,0.12)", borderRadius: "8px", display: "flex", alignItems: "center", justifyContent: "center", color: "rgba(255,255,255,0.5)", fontWeight: 700, fontSize: "1.3rem" }}>
-          {label}
-        </div>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          {player ? (
-            <>
-              <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-                <span style={{ color: "#fff", fontWeight: 700, fontSize: "1.9rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{player.name}</span>
-                {loanLabel}
-              </div>
-              <div style={{ color: "rgba(255,255,255,0.4)", fontSize: "1.5rem", marginTop: "2px" }}>
-                {player.position}
-              </div>
-            </>
-          ) : (
-            <div style={{ color: "rgba(255,255,255,0.2)", fontSize: "1.7rem" }}>Add {label}</div>
-          )}
-        </div>
-        {player && !isLoanedOut && <span style={{ color: "rgba(255,255,255,0.35)", fontSize: "1.5rem", flexShrink: 0 }}>✏️</span>}
-        {player && isLoanedOut && <span style={{ color: "#ffaa44", fontSize: "1.5rem", flexShrink: 0 }}>🔒</span>}
-        {!player && <span style={{ color: "rgba(255,255,255,0.15)", fontSize: "2.2rem", flexShrink: 0 }}>+</span>}
-      </div>
-      {open && (
-        <PlayerSlotPopup
-          slotIndex={index} role={role} existingPlayer={player}
-          allPlayers={allPlayers} teamPath={teamPath} team={team}
-          isAdmin={isAdmin} onClose={() => setOpen(false)}
-        />
-      )}
-    </>
-  );
-}
-
-// ── Squad Photo Block ─────────────────────────────────────────────────────────
-function SquadPhotoBlock({ team, isAdmin, squadInfo, onInfoUpdated, players, managers }) {
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState("");
-  const [editingWage, setEditingWage] = useState(false);
-  const [wageInput, setWageInput] = useState("");
-  const [savingWage, setSavingWage] = useState(false);
-  const fileRef = useRef();
-
-  const infoPath = `career_team_management/${team}/squad_info`;
-  const squadImage = squadInfo?.image || null;
-  const totalWages = squadInfo?.seasonWages || null;
-  const currentManager = managers?.find(m => m.team === team);
-
-  async function handleImageUpload(e) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploading(true); setUploadError("");
-    try {
-      const url = await uploadToImgBB(file);
-      await update(ref(db, infoPath), { image: url });
-      onInfoUpdated();
-    } catch (err) { setUploadError("Upload failed: " + err.message); }
-    setUploading(false);
-    e.target.value = "";
-  }
-
-  async function handleSaveWage() {
-    if (!wageInput.trim()) return;
-    setSavingWage(true);
-    try {
-      await update(ref(db, infoPath), { seasonWages: wageInput.trim() });
-      onInfoUpdated();
-      setEditingWage(false);
-    } catch (err) {}
-    setSavingWage(false);
-  }
-
-  return (
-    <div style={{ marginBottom: "28px" }}>
-      {/* Image upload section – available to both admin and manager */}
-      <div style={{ background: "#000", borderRadius: "16px 16px 0 0", overflow: "hidden", position: "relative" }}>
-        {squadImage ? (
-          <div style={{ position: "relative", width: "100%", aspectRatio: "16/7" }}>
-            <img src={squadImage} alt="Squad" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
-            <div style={{ position: "absolute", top: 0, left: 0, width: "80px", height: "100%", background: "linear-gradient(to right, rgba(0,0,20,0.8), transparent)", pointerEvents: "none" }} />
-            <div style={{ position: "absolute", top: 0, right: 0, width: "80px", height: "100%", background: "linear-gradient(to left, rgba(0,0,20,0.8), transparent)", pointerEvents: "none" }} />
-            <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: "60%", background: "linear-gradient(to top, rgba(0,0,20,0.7), transparent)", pointerEvents: "none" }} />
-            <button onClick={() => fileRef.current?.click()} style={{ position: "absolute", bottom: "16px", right: "16px", padding: "10px 20px", background: "rgba(0,0,0,0.7)", border: "1px solid rgba(255,255,255,0.3)", borderRadius: "10px", color: "#fff", fontSize: "1.6rem", cursor: "pointer", fontWeight: 600 }}>
-              {uploading ? "Uploading..." : "📷 Change Photo"}
-            </button>
-          </div>
-        ) : (
-          <div onClick={() => fileRef.current?.click()} style={{ width: "100%", aspectRatio: "16/7", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", cursor: "pointer", border: "2px dashed rgba(255,255,255,0.12)", borderRadius: "16px 16px 0 0", gap: "12px" }}>
-            <div style={{ fontSize: "5rem" }}>📷</div>
-            <div style={{ color: "rgba(255,255,255,0.4)", fontSize: "2rem", fontWeight: 600 }}>{uploading ? "Uploading..." : "Upload Squad Photo"}</div>
-          </div>
-        )}
-        <input ref={fileRef} type="file" accept="image/*" style={{ display: "none" }} onChange={handleImageUpload} />
-      </div>
-      {uploadError && <div style={{ color: "#ff6b6b", fontSize: "1.6rem", padding: "10px 16px", background: "rgba(255,0,0,0.1)", borderRadius: "10px" }}>{uploadError}</div>}
-
-      {/* Wages + Manager card */}
-      <div style={{ textAlign: "center", padding: "40px 20px 28px", background: "#000", borderRadius: "0 0 16px 16px" }}>
-        <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "4.5rem", letterSpacing: "4px", color: "#fff", marginBottom: "14px" }}>
-          Total Season Wages
-        </div>
-
-        {isAdmin ? (
-          editingWage ? (
-            <div style={{ display: "flex", alignItems: "center", gap: "12px", justifyContent: "center", flexWrap: "wrap" }}>
-              <input value={wageInput} onChange={e => setWageInput(e.target.value)} placeholder="e.g. €152,000,000/season" style={{ padding: "14px 24px", background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.2)", borderRadius: "12px", color: "#fff", fontSize: "2.2rem", outline: "none", minWidth: "280px", textAlign: "center" }} />
-              <button onClick={handleSaveWage} disabled={savingWage} style={{ padding: "14px 28px", background: "rgba(255,255,255,0.12)", border: "1px solid rgba(255,255,255,0.2)", borderRadius: "12px", color: "#fff", fontWeight: 700, fontSize: "2rem", cursor: "pointer" }}>{savingWage ? "Saving..." : "Save"}</button>
-              <button onClick={() => setEditingWage(false)} style={{ padding: "14px 28px", background: "transparent", border: "1px solid rgba(255,255,255,0.1)", borderRadius: "12px", color: "rgba(255,255,255,0.5)", fontSize: "2rem", cursor: "pointer" }}>Cancel</button>
-            </div>
-          ) : (
-            <div style={{ display: "flex", alignItems: "center", gap: "16px", justifyContent: "center", flexWrap: "wrap" }}>
-              <div style={{ color: totalWages ? "#fff" : "rgba(255,255,255,0.2)", fontSize: "3.5rem", fontWeight: 800 }}>{totalWages || "Not set"}</div>
-              <button onClick={() => { setWageInput(totalWages || ""); setEditingWage(true); }} style={{ padding: "8px 18px", background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.15)", borderRadius: "10px", color: "rgba(255,255,255,0.6)", fontSize: "1.6rem", cursor: "pointer" }}>✏️ Edit</button>
-            </div>
-          )
-        ) : (
-          <div style={{ color: totalWages ? "#fff" : "rgba(255,255,255,0.2)", fontSize: "3.5rem", fontWeight: 800 }}>{totalWages || "—"}</div>
-        )}
-
-        {/* Current Manager */}
-        <div style={{ marginTop: "24px", paddingTop: "18px", borderTop: "1px solid rgba(255,255,255,0.07)" }}>
-          <span style={{ color: "rgba(255,255,255,0.4)", fontSize: "1.7rem" }}>Current Manager: </span>
-          <span style={{ color: currentManager ? "#fff" : "rgba(255,255,255,0.2)", fontWeight: 700, fontSize: "1.7rem" }}>
-            {currentManager ? `@${currentManager.username}` : "Unassigned"}
-          </span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ── Original Squad Block ──────────────────────────────────────────────────────
-function OriginalSquadBlock({ team, squadInfo, onInfoUpdated }) {
-  const [squadPlayers, setSquadPlayers] = useState(Array(11).fill(""));
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const infoPath = `career_team_management/${team}/squad_info`;
-
-  useEffect(() => {
-    if (squadInfo?.originalSquad) {
-      const arr = Array(11).fill("");
-      squadInfo.originalSquad.forEach((name, i) => { if (i < 11) arr[i] = name || ""; });
-      setSquadPlayers(arr);
-    }
-  }, [squadInfo]);
-
-  function updatePlayer(i, val) {
-    setSquadPlayers(prev => { const next = [...prev]; next[i] = val; return next; });
-  }
-
-  async function handleSave() {
-    setSaving(true);
-    try {
-      await update(ref(db, infoPath), { originalSquad: squadPlayers });
-      onInfoUpdated();
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2500);
-    } catch (err) {}
-    setSaving(false);
-  }
-
-  const filledCount = squadPlayers.filter(p => p.trim()).length;
-
+// ── Section card with a title and a count chip ───────────────────────────────
+function SectionCard({ title, chip, chipOk, action, children }) {
   return (
     <div style={{ ...GLASS, borderRadius: "20px", padding: "28px", marginBottom: "20px" }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "20px", flexWrap: "wrap", gap: "12px" }}>
-        <div>
-          <div style={{ color: "#fff", fontFamily: "'Bebas Neue', sans-serif", fontSize: "3.2rem", letterSpacing: "3px" }}>11 Original {team} Players</div>
-          <div style={{ color: "rgba(255,255,255,0.3)", fontSize: "1.6rem", marginTop: "4px" }}>Optional — enter your original squad members</div>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "18px", gap: "12px", flexWrap: "wrap" }}>
+        <div style={{ color: "#fff", fontFamily: "'Bebas Neue', sans-serif", fontSize: "3.6rem", letterSpacing: "3px" }}>{title}</div>
+        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+          {chip && (
+            <span style={{ color: chipOk ? "#00ff88" : "rgba(255,255,255,0.4)", fontSize: "1.7rem", fontWeight: 700, background: chipOk ? "rgba(0,255,136,0.1)" : "rgba(255,255,255,0.05)", padding: "6px 14px", borderRadius: "20px", border: `1px solid ${chipOk ? "rgba(0,255,136,0.3)" : "rgba(255,255,255,0.1)"}` }}>
+              {chip}
+            </span>
+          )}
+          {action}
         </div>
-        <span style={{ color: filledCount === 11 ? "#00ff88" : "rgba(255,255,255,0.3)", fontSize: "1.7rem", fontWeight: 700, background: filledCount === 11 ? "rgba(0,255,136,0.1)" : "rgba(255,255,255,0.05)", padding: "6px 14px", borderRadius: "20px", border: `1px solid ${filledCount === 11 ? "rgba(0,255,136,0.3)" : "rgba(255,255,255,0.1)"}` }}>
-          {filledCount} / 11
-        </span>
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: "10px", marginBottom: "20px" }}>
-        {squadPlayers.map((p, i) => (
-          <div key={i} style={{ display: "flex", alignItems: "center", gap: "10px", padding: "12px 16px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "12px" }}>
-            <div style={{ width: "32px", height: "32px", flexShrink: 0, background: "rgba(255,255,255,0.08)", borderRadius: "8px", display: "flex", alignItems: "center", justifyContent: "center", color: "rgba(255,255,255,0.4)", fontWeight: 700, fontSize: "1.6rem" }}>{i + 1}</div>
-            <input value={p} onChange={e => updatePlayer(i, e.target.value)} placeholder={`Player ${i + 1}`} style={{ flex: 1, background: "transparent", border: "none", outline: "none", color: "#fff", fontSize: "1.8rem", fontFamily: "inherit" }} />
-          </div>
-        ))}
-      </div>
-      <button onClick={handleSave} disabled={saving} style={{ width: "100%", padding: "16px", background: saved ? "rgba(0,255,136,0.15)" : "rgba(255,255,255,0.08)", border: `1px solid ${saved ? "rgba(0,255,136,0.3)" : "rgba(255,255,255,0.15)"}`, borderRadius: "12px", color: saved ? "#00ff88" : "#fff", fontWeight: 700, fontSize: "2rem", cursor: saving ? "not-allowed" : "pointer", transition: "all 0.2s" }}>
-        {saving ? "Saving..." : saved ? "✅ Saved!" : "💾 Save Original Squad"}
-      </button>
+      {children}
     </div>
   );
 }
@@ -482,15 +143,25 @@ export default function SquadPage() {
   const [teamIcon, setTeamIcon] = useState(null);
   const [isLoadingDefault, setIsLoadingDefault] = useState(false);
   const [defaultError, setDefaultError] = useState("");
-  const [squadInfo, setSquadInfo] = useState(null);
-  const [infoTick, setInfoTick] = useState(0);
   const [activeTab, setActiveTab] = useState("squad");
   const [allManagers, setAllManagers] = useState([]);
-  const [fineStatus, setFineStatus] = useState(null); // { enabled, complete, missing, daysFined }
+  const [fineStatus, setFineStatus] = useState(null); // { enabled, daysFined }
+  const [now, setNow] = useState(Date.now());
+
+  // Card interaction
+  const [expandedId, setExpandedId] = useState(null);
+  const [swapSource, setSwapSource] = useState(null);
+  const [swapError, setSwapError] = useState("");
+  const [modal, setModal] = useState(null); // { player, role, slotIndex }
 
   const team = manager?.team || adminTeam;
   const teamPath = team ? `career_team_management/${team}/squad` : null;
-  const infoPath = team ? `career_team_management/${team}/squad_info` : null;
+
+  // Keep expiry labels fresh while the page stays open.
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(t);
+  }, []);
 
   useEffect(() => {
     if (!team || !teamIconsCache) return;
@@ -503,19 +174,11 @@ export default function SquadPage() {
     setPlayersLoaded(false);
     const unsub = onValue(ref(db, teamPath), snap => {
       const data = snap.val();
-      setPlayers(data ? Object.values(data) : []);
+      setPlayers(data ? Object.entries(data).map(([key, v]) => ({ ...v, id: v.id || key })) : []);
       setPlayersLoaded(true);
     }, () => setPlayersLoaded(true));
     return () => unsub();
   }, [teamPath]);
-
-  useEffect(() => {
-    if (!infoPath) return;
-    const unsub = onValue(ref(db, infoPath), snap => {
-      setSquadInfo(snap.val() || null);
-    });
-    return () => unsub();
-  }, [infoPath, infoTick]);
 
   useEffect(() => {
     const unsub = onValue(ref(db, PATHS.accounts), snap => {
@@ -530,50 +193,88 @@ export default function SquadPage() {
     return () => unsub();
   }, [isAdmin]);
 
-  const startingPlayers = players.filter(p => p.role === "starting");
-  const benchPlayers = players.filter(p => p.role === "bench");
-  const reservePlayers = players.filter(p => p.role === "reserve");
+  // Derived, never stored. Expired players are left out of slots, counts and totals.
+  const active = activePlayers(players, now);
+  const startingPlayers = active.filter(p => p.role === "starting");
+  const benchPlayers = active.filter(p => p.role === "bench");
+  const reservePlayers = active.filter(p => p.role === "reserve").sort((a, b) => (a.slotIndex ?? 0) - (b.slotIndex ?? 0));
+  const expiredList = expiredPlayers(players, now).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  const counts = squadCounts(players, now);
+  const totals = squadTotals(players, now);
+  const currentManager = allManagers.find(m => m.team === team);
 
-  // Squad-completion fine status — recheck whenever the squad or its info changes
+  const reserveFull = counts.reserve >= RESERVE_MAX;
+  const squadFull = counts.total >= SQUAD_MAX;
+  const addDisabled = reserveFull || squadFull;
+
+  // Fine status: fines on/off and days already fined. The registered count itself is computed above.
   useEffect(() => {
     if (!team) return;
     let cancelled = false;
     (async () => {
-      const [settings, check, finedSnap] = await Promise.all([
-        getSquadFinesSettings(),
-        checkSquadCompleteness(team),
-        get(ref(db, `career_team_management/${team}/squad_info/finedDates`)),
-      ]);
-      if (cancelled || !check.ok) return;
-      setFineStatus({
-        enabled: settings.enabled,
-        complete: check.complete,
-        missing: check.missing,
-        daysFined: Object.keys(finedSnap.val() || {}).length,
-      });
+      try {
+        const [settings, finedSnap] = await Promise.all([
+          getSquadFinesSettings(),
+          get(ref(db, `career_team_management/${team}/squad_info/finedDates`)),
+        ]);
+        if (cancelled) return;
+        setFineStatus({ enabled: settings.enabled, daysFined: Object.keys(finedSnap.val() || {}).length });
+      } catch (e) { /* leave the banner off */ }
     })();
     return () => { cancelled = true; };
-  }, [team, players, squadInfo]);
+  }, [team, counts.registered]);
 
-  function getPlayerForSlot(role, index) {
-    const list = role === "starting" ? startingPlayers : role === "bench" ? benchPlayers : reservePlayers;
+  function getPlayerForSlot(list, index) {
     return list.find(p => p.slotIndex === index) || null;
   }
 
-  async function handleAddReserve() {
-    if (!teamPath) return;
-    const maxSlot = reservePlayers.reduce((max, p) => Math.max(max, p.slotIndex || 0), -1);
-    const newIndex = maxSlot + 1;
-    const newId = `reserve_${newIndex}_${Date.now()}`;
+  // ── Card actions ──
+  function handleTapPlayer(player) {
+    setSwapError("");
+    if (swapSource) {
+      if (swapSource.id === player.id) { setSwapSource(null); return; }
+      doSwap(player);
+      return;
+    }
+    setExpandedId(prev => (prev === player.id ? null : player.id));
+  }
+
+  async function handleTapEmpty(role, index) {
+    setSwapError("");
+    if (swapSource) {
+      if (role !== "starting" && role !== "bench") return; // reserves have no empty slots
+      try {
+        const a = players.find(p => p.id === swapSource.id) || swapSource;
+        await movePlayerToSlot(team, a, role, index);
+      } catch (e) { setSwapError("Move failed: " + e.message); }
+      setSwapSource(null);
+      return;
+    }
+    setModal({ player: null, role, slotIndex: index });
+  }
+
+  async function doSwap(target) {
     try {
-      await set(ref(db, `${teamPath}/${newId}`), { id: newId, name: "", position: "", role: "reserve", slotIndex: newIndex });
-    } catch (e) { console.error("Failed to add reserve slot:", e); }
+      const a = players.find(p => p.id === swapSource.id) || swapSource;
+      const b = players.find(p => p.id === target.id) || target;
+      const res = await swapPlayers(team, a, b);
+      if (!res.ok) setSwapError(res.message);
+    } catch (e) { setSwapError("Swap failed: " + e.message); }
+    setSwapSource(null);
+  }
+
+  function startSwap(player) { setSwapSource(player); setExpandedId(null); setSwapError(""); }
+  function openReview(player) { setExpandedId(null); setModal({ player, role: player.role, slotIndex: player.slotIndex ?? 0 }); }
+  function openAddReserve() {
+    if (addDisabled) return;
+    const maxSlot = reservePlayers.reduce((max, p) => Math.max(max, p.slotIndex || 0), -1);
+    setModal({ player: null, role: "reserve", slotIndex: maxSlot + 1 });
   }
 
   async function handleSetDefaultSquad() {
     if (!team || !isAdmin) return;
     if (startingPlayers.length > 0 || benchPlayers.length > 0) {
-      if (!window.confirm("This will overwrite your current Starting XI and Bench. Are you sure?")) return;
+      if (!window.confirm("This will overwrite your current Starting XI and Bench, including any signed contracts. Are you sure?")) return;
     }
     setIsLoadingDefault(true); setDefaultError("");
     try {
@@ -602,6 +303,8 @@ export default function SquadPage() {
         return -1;
       }
 
+      // Players loaded here have no squad number, wage or value, so they start as "Invalid"
+      // until the manager fills those in.
       for (const p of squad) {
         const pos = p.position || "";
         let mappedPos = "";
@@ -610,9 +313,9 @@ export default function SquadPage() {
         }
         if (!mappedPos) { skipped.push(p.name); continue; }
         let idx = findSlotIndex(mappedPos, STARTING_SLOTS, assignedStarting.map((_, i) => i).filter(i => assignedStarting[i]));
-        if (idx !== -1) { assignedStarting[idx] = { id: `default_starting_${idx}_${Date.now()}`, name: p.name || "Unknown", position: mappedPos, role: "starting", slotIndex: idx }; continue; }
+        if (idx !== -1) { assignedStarting[idx] = { id: `default_starting_${idx}_${Date.now()}`, name: p.name || "Unknown", position: mappedPos, role: "starting", slotIndex: idx, squadRole: "rotation" }; continue; }
         idx = findSlotIndex(mappedPos, BENCH_SLOTS, assignedBench.map((_, i) => i).filter(i => assignedBench[i]));
-        if (idx !== -1) { assignedBench[idx] = { id: `default_bench_${idx}_${Date.now()}`, name: p.name || "Unknown", position: mappedPos, role: "bench", slotIndex: idx }; continue; }
+        if (idx !== -1) { assignedBench[idx] = { id: `default_bench_${idx}_${Date.now()}`, name: p.name || "Unknown", position: mappedPos, role: "bench", slotIndex: idx, squadRole: "rotation" }; continue; }
         skipped.push(p.name);
       }
 
@@ -673,9 +376,13 @@ export default function SquadPage() {
             <button onClick={() => navigate("/team-management")} style={{ width: "100%", padding: "14px", background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: "14px", color: "#fff", cursor: "pointer", fontSize: "2rem", fontFamily: "inherit" }}>← Back to Team Management</button>
           </div>
         </div>
+        <style>{`select option { background: #000033; color: #fff; }`}</style>
       </div>
     );
   }
+
+  const belowMin = counts.registered < MIN_REGISTERED;
+  const swapActive = !!swapSource;
 
   return (
     <div style={{ minHeight: "100vh", background: "transparent", fontFamily: "'Inter', sans-serif", position: "relative" }}>
@@ -686,36 +393,50 @@ export default function SquadPage() {
 
         <button
           onClick={() => navigate("/team-management")}
-          style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "28px", padding: "10px 20px", background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: "12px", color: "rgba(255,255,255,0.7)", cursor: "pointer", fontSize: "1.9rem", fontFamily: "inherit", fontWeight: 600, transition: "all 0.2s" }}
+          style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "20px", padding: "10px 20px", background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: "12px", color: "rgba(255,255,255,0.7)", cursor: "pointer", fontSize: "1.9rem", fontFamily: "inherit", fontWeight: 600, transition: "all 0.2s" }}
           onMouseOver={e => { e.currentTarget.style.borderColor = "rgba(255,255,255,0.25)"; e.currentTarget.style.color = "#fff"; }}
           onMouseOut={e => { e.currentTarget.style.borderColor = "rgba(255,255,255,0.1)"; e.currentTarget.style.color = "rgba(255,255,255,0.7)"; }}
         >
           ← Back to Team Management
         </button>
 
-        {/* Header */}
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "32px", flexWrap: "wrap", gap: "16px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "20px" }}>
-            <div style={{ width: "64px", height: "64px", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
-              {teamIcon
-                ? <img src={teamIcon} alt={team} style={{ width: "100%", height: "100%", objectFit: "contain", filter: "drop-shadow(0 0 16px rgba(255,255,255,0.2))" }} />
-                : <div style={{ width: "64px", height: "64px", background: "rgba(255,255,255,0.06)", border: "2px solid rgba(255,255,255,0.1)", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "4rem" }}>👥</div>
-              }
-            </div>
-            <div>
-              <h1 style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "6rem", letterSpacing: "4px", color: "#fff", margin: "0 0 4px" }}>SQUAD</h1>
-              <div style={{ color: "rgba(255,255,255,0.5)", fontWeight: 700, fontSize: "2.2rem", letterSpacing: "1px" }}>{team}</div>
-            </div>
+        {/* Big centred team logo. Sized to the viewport, never overflows. */}
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", marginBottom: "28px" }}>
+          {teamIcon ? (
+            <img
+              src={teamIcon}
+              alt={team}
+              style={{ width: "min(80vw, 60vh, 520px)", maxWidth: "100%", aspectRatio: "1 / 1", objectFit: "contain", display: "block", filter: "drop-shadow(0 0 24px rgba(255,255,255,0.18))" }}
+            />
+          ) : (
+            <div style={{ width: "min(60vw, 40vh, 360px)", aspectRatio: "1 / 1", background: "rgba(255,255,255,0.06)", border: "2px solid rgba(255,255,255,0.1)", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "8rem" }}>👥</div>
+          )}
+          <div style={{ color: "#fff", fontFamily: "'Bebas Neue', sans-serif", fontSize: "5rem", letterSpacing: "4px", marginTop: "12px" }}>{team}</div>
+          <div style={{ color: "rgba(255,255,255,0.4)", fontSize: "1.7rem", marginTop: "4px" }}>
+            Current Manager: <span style={{ color: currentManager ? "#fff" : "rgba(255,255,255,0.25)", fontWeight: 700 }}>{currentManager ? `@${currentManager.username}` : "Unassigned"}</span>
           </div>
           {isAdmin && (
             <button
               onClick={handleSetDefaultSquad}
               disabled={isLoadingDefault}
-              style={{ padding: "16px 32px", background: "rgba(255,255,255,0.1)", border: "1px solid rgba(255,255,255,0.2)", borderRadius: "14px", color: "#fff", fontWeight: 700, fontSize: "1.8rem", cursor: isLoadingDefault ? "not-allowed" : "pointer", transition: "all 0.2s" }}
+              style={{ marginTop: "18px", padding: "14px 28px", background: "rgba(255,255,255,0.1)", border: "1px solid rgba(255,255,255,0.2)", borderRadius: "14px", color: "#fff", fontWeight: 700, fontSize: "1.7rem", cursor: isLoadingDefault ? "not-allowed" : "pointer", transition: "all 0.2s" }}
             >
               {isLoadingDefault ? "⏳ Loading..." : "⚡ Set Default Squad"}
             </button>
           )}
+        </div>
+
+        {/* Totals, calculated from signed, unexpired contracts */}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "16px", marginBottom: "20px" }}>
+          {[
+            { label: "Total Squad Wages per Season", value: money(totals.wagesPerSeason) },
+            { label: "Total Squad Value", value: money(totals.value) },
+          ].map(({ label, value }) => (
+            <div key={label} style={{ ...GLASS, borderRadius: "20px", padding: "28px 20px", textAlign: "center", minWidth: 0 }}>
+              <div style={{ color: "rgba(255,255,255,0.5)", fontSize: "1.6rem", textTransform: "uppercase", letterSpacing: "1px", fontWeight: 700, marginBottom: "10px" }}>{label}</div>
+              <div style={{ color: "#fff", fontWeight: 800, fontSize: "clamp(2.4rem, 6vw, 4rem)", overflowWrap: "anywhere", lineHeight: 1.1 }}>{value}</div>
+            </div>
+          ))}
         </div>
 
         {defaultError && (
@@ -724,43 +445,37 @@ export default function SquadPage() {
           </div>
         )}
 
-        {fineStatus?.enabled && !fineStatus.complete && (
+        {/* Registered count (replaces the old fine banner) */}
+        {fineStatus?.enabled && belowMin ? (
           <div style={{ background: "rgba(255,50,50,0.08)", border: "1px solid rgba(255,50,50,0.35)", borderRadius: "14px", padding: "20px 26px", marginBottom: "20px" }}>
             <div style={{ color: "#ff6b6b", fontWeight: 700, fontSize: "1.9rem", marginBottom: "6px" }}>
-              ⚠️ Incomplete Squad — {FINE_AMOUNT.toLocaleString("en-US")} fine every day this stays incomplete
+              ⚠️ {counts.registered} / {MIN_REGISTERED} registered players: {money(FINE_AMOUNT)} fine every day you have fewer than {MIN_REGISTERED}
             </div>
             <div style={{ color: "rgba(255,255,255,0.7)", fontSize: "1.7rem" }}>
-              Missing: {describeMissing(fineStatus.missing)}.
+              Sign contracts for {MIN_REGISTERED - counts.registered} more player{MIN_REGISTERED - counts.registered === 1 ? "" : "s"}.
               {fineStatus.daysFined > 0 && ` Already fined for ${fineStatus.daysFined} day${fineStatus.daysFined === 1 ? "" : "s"}.`}
             </div>
           </div>
+        ) : (
+          <div style={{ ...GLASS, borderRadius: "14px", padding: "16px 24px", marginBottom: "20px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+            <span style={{ color: "rgba(255,255,255,0.6)", fontSize: "1.7rem" }}>Registered players</span>
+            <span style={{ color: belowMin ? "#ffcc33" : "#00ff88", fontWeight: 800, fontSize: "2rem" }}>{counts.registered} / {MIN_REGISTERED}</span>
+          </div>
         )}
 
-        <div style={{ height: "1px", background: "linear-gradient(to right, transparent, rgba(255,255,255,0.15), transparent)", marginBottom: "28px" }} />
-
-        {/* Disclaimer */}
-        <div style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: "14px", padding: "18px 24px", marginBottom: "28px" }}>
-          <div style={{ color: "rgba(255,255,255,0.75)", fontSize: "1.8rem", lineHeight: 1.7 }}>
-            Your squad should include 11 original current <strong style={{ color: "#fff" }}>"{team}"</strong> players and players you have signed.{" "}
+        {/* Rules */}
+        <div style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: "14px", padding: "18px 24px", marginBottom: "24px" }}>
+          <div style={{ color: "rgba(255,255,255,0.75)", fontSize: "1.7rem", lineHeight: 1.7 }}>
+            Up to {SQUAD_MAX} players: Starting XI {STARTING_COUNT}, Bench {BENCH_COUNT}, Reserves {RESERVE_MAX}. Each player needs a name, squad number, wage per season and value, then a signed contract (30 days, renewal {money(RENEWAL_FEE)}). Fewer than {MIN_REGISTERED} registered players means a {money(FINE_AMOUNT)} fine per day.{" "}
             <span
               onClick={() => navigate("/rules-and-tutorials")}
               style={{ color: "#FF1493", cursor: "pointer", fontWeight: 700, textDecoration: "underline" }}
             >
               View the Rules and Tutorials page
             </span>{" "}
-            for more rules on squads.
+            for more.
           </div>
         </div>
-
-        {/* Squad Photo + Wages — always above tabs */}
-        <SquadPhotoBlock
-          team={team}
-          isAdmin={isAdmin}
-          squadInfo={squadInfo}
-          onInfoUpdated={() => setInfoTick(t => t + 1)}
-          players={players}
-          managers={allManagers}
-        />
 
         {/* Tabs */}
         <TabBar tabs={SQUAD_TABS} activeTab={activeTab} onTabChange={setActiveTab} />
@@ -768,51 +483,71 @@ export default function SquadPage() {
         {/* ── SQUAD TAB ── */}
         {activeTab === "squad" && (
           <>
-            <OriginalSquadBlock team={team} squadInfo={squadInfo} onInfoUpdated={() => setInfoTick(t => t + 1)} />
+            {swapActive && (
+              <div style={{ position: "sticky", top: "136px", zIndex: 50, background: "rgba(255,20,147,0.95)", borderRadius: "14px", padding: "16px 22px", marginBottom: "16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", flexWrap: "wrap" }}>
+                <span style={{ color: "#fff", fontWeight: 700, fontSize: "1.7rem" }}>⇄ Swapping {(swapSource.name || "player")}: tap another player or an empty slot</span>
+                <button onClick={() => setSwapSource(null)} style={{ background: "rgba(0,0,0,0.35)", border: "1px solid rgba(255,255,255,0.4)", color: "#fff", borderRadius: "10px", padding: "8px 18px", fontWeight: 700, fontSize: "1.5rem", cursor: "pointer" }}>Cancel</button>
+              </div>
+            )}
+            {swapError && <div style={{ color: "#ff6b6b", fontSize: "1.7rem", marginBottom: "16px", padding: "12px 16px", background: "rgba(255,0,0,0.1)", borderRadius: "10px" }}>{swapError}</div>}
 
             {/* Starting XI */}
-            <div style={{ ...GLASS, borderRadius: "20px", padding: "28px", marginBottom: "20px" }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "18px" }}>
-                <div style={{ color: "#fff", fontFamily: "'Bebas Neue', sans-serif", fontSize: "3.6rem", letterSpacing: "3px" }}>Starting XI</div>
-                <span style={{ color: startingPlayers.length === 11 ? "#00ff88" : "rgba(255,255,255,0.3)", fontSize: "1.7rem", fontWeight: 700, background: startingPlayers.length === 11 ? "rgba(0,255,136,0.1)" : "rgba(255,255,255,0.05)", padding: "6px 14px", borderRadius: "20px", border: `1px solid ${startingPlayers.length === 11 ? "rgba(0,255,136,0.3)" : "rgba(255,255,255,0.1)"}` }}>
-                  {startingPlayers.length === 11 ? "✅ Full Squad" : `${startingPlayers.length} / 11`}
-                </span>
-              </div>
+            <SectionCard title="Starting XI" chip={counts.starting === STARTING_COUNT ? "✅ Full" : `${counts.starting} / ${STARTING_COUNT}`} chipOk={counts.starting === STARTING_COUNT}>
               <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                {STARTING_SLOTS.map((posLabel, i) => (
-                  <PlayerSlot key={i} index={i} role="starting" player={getPlayerForSlot("starting", i)} label={posLabel} allPlayers={players} teamPath={teamPath} team={team} isAdmin={isAdmin} />
-                ))}
+                {STARTING_SLOTS.map((posLabel, i) => {
+                  const p = getPlayerForSlot(startingPlayers, i);
+                  return (
+                    <SquadPlayerCard
+                      key={i} player={p} slotLabel={posLabel} now={now}
+                      expanded={!!p && expandedId === p.id} swapActive={swapActive} isSwapSource={!!p && swapSource?.id === p.id}
+                      onTap={(pl) => (pl ? handleTapPlayer(pl) : handleTapEmpty("starting", i))}
+                      onSwap={startSwap} onReview={openReview}
+                    />
+                  );
+                })}
               </div>
-            </div>
+            </SectionCard>
 
             {/* Bench */}
-            <div style={{ ...GLASS, borderRadius: "20px", padding: "28px", marginBottom: "20px" }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "18px" }}>
-                <div style={{ color: "#fff", fontFamily: "'Bebas Neue', sans-serif", fontSize: "3.6rem", letterSpacing: "3px" }}>Bench</div>
-                <span style={{ color: "rgba(255,255,255,0.3)", fontSize: "1.7rem", fontWeight: 700, background: "rgba(255,255,255,0.05)", padding: "6px 14px", borderRadius: "20px", border: "1px solid rgba(255,255,255,0.1)" }}>
-                  {benchPlayers.length} / 12
-                </span>
-              </div>
+            <SectionCard title="Bench" chip={counts.bench === BENCH_COUNT ? "✅ Full" : `${counts.bench} / ${BENCH_COUNT}`} chipOk={counts.bench === BENCH_COUNT}>
               <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                {BENCH_SLOTS.map((posLabel, i) => (
-                  <PlayerSlot key={i} index={i} role="bench" player={getPlayerForSlot("bench", i)} label={posLabel} allPlayers={players} teamPath={teamPath} team={team} isAdmin={isAdmin} />
-                ))}
+                {BENCH_SLOTS.map((posLabel, i) => {
+                  const p = getPlayerForSlot(benchPlayers, i);
+                  return (
+                    <SquadPlayerCard
+                      key={i} player={p} slotLabel={posLabel} now={now}
+                      expanded={!!p && expandedId === p.id} swapActive={swapActive} isSwapSource={!!p && swapSource?.id === p.id}
+                      onTap={(pl) => (pl ? handleTapPlayer(pl) : handleTapEmpty("bench", i))}
+                      onSwap={startSwap} onReview={openReview}
+                    />
+                  );
+                })}
               </div>
-            </div>
+            </SectionCard>
 
-            {/* Reserves */}
-            <div style={{ ...GLASS, borderRadius: "20px", padding: "28px" }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "18px" }}>
-                <div style={{ color: "#fff", fontFamily: "'Bebas Neue', sans-serif", fontSize: "3.6rem", letterSpacing: "3px" }}>Reserves</div>
+            {/* Reserves (max 3) */}
+            <SectionCard
+              title="Reserves"
+              chip={`${counts.reserve} / ${RESERVE_MAX}`}
+              chipOk={counts.reserve > 0 && counts.reserve <= RESERVE_MAX}
+              action={
                 <button
-                  onClick={handleAddReserve}
-                  style={{ padding: "12px 24px", background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.15)", borderRadius: "12px", color: "#fff", fontWeight: 700, fontSize: "1.8rem", cursor: "pointer", transition: "all 0.2s" }}
-                  onMouseOver={e => { e.currentTarget.style.background = "rgba(255,255,255,0.14)"; }}
-                  onMouseOut={e => { e.currentTarget.style.background = "rgba(255,255,255,0.08)"; }}
+                  onClick={openAddReserve}
+                  disabled={addDisabled}
+                  style={{ padding: "12px 24px", background: addDisabled ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.15)", borderRadius: "12px", color: addDisabled ? "rgba(255,255,255,0.3)" : "#fff", fontWeight: 700, fontSize: "1.8rem", cursor: addDisabled ? "not-allowed" : "pointer", transition: "all 0.2s" }}
                 >
                   ➕ Add Player
                 </button>
-              </div>
+              }
+            >
+              {counts.reserve > RESERVE_MAX && (
+                <div style={{ color: "#ffcc33", fontSize: "1.6rem", marginBottom: "14px", padding: "12px 16px", background: "rgba(255,204,51,0.08)", border: "1px solid rgba(255,204,51,0.3)", borderRadius: "10px" }}>
+                  You have {counts.reserve} reserves, the maximum is {RESERVE_MAX}. Add Player is blocked until you are back to {RESERVE_MAX} or fewer. Swap a reserve into the Starting XI or Bench, or remove one.
+                </div>
+              )}
+              {squadFull && counts.reserve <= RESERVE_MAX && (
+                <div style={{ color: "rgba(255,255,255,0.5)", fontSize: "1.5rem", marginBottom: "14px" }}>The squad is full ({SQUAD_MAX} players).</div>
+              )}
               <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                 {teamPath && !playersLoaded ? (
                   <InlineSpinner label="LOADING RESERVES..." padding="40px 20px" />
@@ -822,11 +557,32 @@ export default function SquadPage() {
                   </div>
                 ) : (
                   reservePlayers.map(p => (
-                    <PlayerSlot key={p.id} index={p.slotIndex} role="reserve" player={p} label="RES" allPlayers={players} teamPath={teamPath} team={team} isAdmin={isAdmin} />
+                    <SquadPlayerCard
+                      key={p.id} player={p} slotLabel="RES" now={now}
+                      expanded={expandedId === p.id} swapActive={swapActive} isSwapSource={swapSource?.id === p.id}
+                      onTap={(pl) => pl && handleTapPlayer(pl)}
+                      onSwap={startSwap} onReview={openReview}
+                    />
                   ))
                 )}
               </div>
-            </div>
+            </SectionCard>
+
+            {/* Expired Contracts: left the club as free agents, not counted anywhere */}
+            <SectionCard title="Expired Contracts" chip={`${expiredList.length}`} chipOk={false}>
+              {expiredList.length === 0 ? (
+                <div style={{ textAlign: "center", padding: "32px", color: "rgba(255,255,255,0.2)", fontSize: "1.7rem" }}>No expired contracts.</div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                  {expiredList.map(p => (
+                    <SquadPlayerCard
+                      key={p.id} player={p} variant="expired" now={now}
+                      onTap={(pl) => pl && setModal({ player: pl, role: pl.role, slotIndex: pl.slotIndex ?? 0 })}
+                    />
+                  ))}
+                </div>
+              )}
+            </SectionCard>
           </>
         )}
 
@@ -842,6 +598,19 @@ export default function SquadPage() {
         )}
 
       </div>
+
+      {modal && (
+        <PlayerContractModal
+          key={modal.player?.id || `new_${modal.role}_${modal.slotIndex}`}
+          team={team}
+          player={modal.player}
+          role={modal.role}
+          slotIndex={modal.slotIndex}
+          allPlayers={players}
+          isAdmin={isAdmin}
+          onClose={() => setModal(null)}
+        />
+      )}
 
       <style>{`select option { background: #000033; color: #fff; } input::placeholder { color: rgba(255,255,255,0.3); }`}</style>
     </div>
