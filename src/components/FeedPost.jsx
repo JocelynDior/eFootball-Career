@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useAdmin } from "../context/AdminContext";
 import { formatTimestamp } from "../utils/formatters";
 import { extractYoutubeId } from "../utils/imgUpload";
@@ -12,6 +12,7 @@ export default function FeedPost({ post, onLike, onDelete, onEdit, likedPosts = 
   const [postingComment, setPostingComment] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [slideIdx, setSlideIdx] = useState(0);
+  const trackRef = useRef(null);
 
   const media = post.media
     ? post.media.filter(m => m && m.url)
@@ -42,6 +43,21 @@ export default function FeedPost({ post, onLike, onDelete, onEdit, likedPosts = 
       console.error(e);
     }
     setPostingComment(false);
+  }
+
+  // Instagram-style swipe: the track scrolls horizontally and snaps one slide at a time.
+  // The dots and the 1/N counter follow the scroll position.
+  function handleTrackScroll(e) {
+    const el = e.currentTarget;
+    if (!el.clientWidth) return;
+    const idx = Math.max(0, Math.min(media.length - 1, Math.round(el.scrollLeft / el.clientWidth)));
+    if (idx !== slideIdx) setSlideIdx(idx);
+  }
+
+  function goToSlide(i) {
+    const el = trackRef.current;
+    if (!el) return;
+    el.scrollTo({ left: i * el.clientWidth, behavior: "smooth" });
   }
 
   function renderMedia(item) {
@@ -130,11 +146,36 @@ export default function FeedPost({ post, onLike, onDelete, onEdit, likedPosts = 
         )}
       </div>
 
-      {/* Media carousel */}
+      {/* Media: horizontal swipe (scroll-snap), one slide per image/video */}
       {media.length > 0 && (
         <>
           <div style={{ position: "relative", background: "#000", width: "100%" }}>
-            {renderMedia(media[slideIdx])}
+            <div
+              ref={trackRef}
+              className="feed-swipe-track"
+              onScroll={handleTrackScroll}
+              style={{
+                display: "flex", width: "100%",
+                overflowX: media.length > 1 ? "auto" : "hidden",
+                scrollSnapType: "x mandatory",
+                WebkitOverflowScrolling: "touch",
+                scrollbarWidth: "none", msOverflowStyle: "none",
+                overscrollBehaviorX: "contain",
+              }}
+            >
+              {media.map((item, i) => (
+                <div
+                  key={i}
+                  style={{
+                    flex: "0 0 100%", width: "100%", minWidth: 0,
+                    scrollSnapAlign: "start", scrollSnapStop: "always",
+                    display: "flex", alignItems: "center", justifyContent: "center", background: "#000",
+                  }}
+                >
+                  <div style={{ width: "100%" }}>{renderMedia(item)}</div>
+                </div>
+              ))}
+            </div>
 
             {/* Instagram-style counter top-right */}
             {media.length > 1 && (
@@ -144,47 +185,23 @@ export default function FeedPost({ post, onLike, onDelete, onEdit, likedPosts = 
                 backdropFilter: "blur(6px)",
                 color: "#fff", fontSize: "1.1rem", fontWeight: 700,
                 padding: "4px 12px", borderRadius: "20px",
-                letterSpacing: "0.5px",
+                letterSpacing: "0.5px", pointerEvents: "none",
               }}>
                 {slideIdx + 1}/{media.length}
               </div>
             )}
 
-            {/* Prev / Next arrows */}
+            {/* Dot indicators */}
             {media.length > 1 && (
-              <>
-                <button
-                  onClick={() => setSlideIdx(i => Math.max(0, i - 1))}
-                  disabled={slideIdx === 0}
-                  style={{
-                    position: "absolute", left: 0, top: "50%", transform: "translateY(-50%)",
-                    background: "rgba(0,0,0,0.5)", border: "none", color: "#FF1493",
-                    fontSize: "2.2rem", padding: "16px 12px", cursor: slideIdx === 0 ? "default" : "pointer",
-                    opacity: slideIdx === 0 ? 0.3 : 1, transition: "opacity 0.2s",
-                  }}
-                >&#8249;</button>
-                <button
-                  onClick={() => setSlideIdx(i => Math.min(media.length - 1, i + 1))}
-                  disabled={slideIdx === media.length - 1}
-                  style={{
-                    position: "absolute", right: 0, top: "50%", transform: "translateY(-50%)",
-                    background: "rgba(0,0,0,0.5)", border: "none", color: "#FF1493",
-                    fontSize: "2.2rem", padding: "16px 12px", cursor: slideIdx === media.length - 1 ? "default" : "pointer",
-                    opacity: slideIdx === media.length - 1 ? 0.3 : 1, transition: "opacity 0.2s",
-                  }}
-                >&#8250;</button>
-
-                {/* Dot indicators */}
-                <div style={{ position: "absolute", bottom: "10px", left: "50%", transform: "translateX(-50%)", display: "flex", gap: "6px" }}>
-                  {media.map((_, i) => (
-                    <span
-                      key={i}
-                      onClick={() => setSlideIdx(i)}
-                      style={{ width: "8px", height: "8px", borderRadius: "50%", background: i === slideIdx ? "#FF1493" : "rgba(255,255,255,0.4)", display: "block", transition: "background 0.2s", cursor: "pointer" }}
-                    />
-                  ))}
-                </div>
-              </>
+              <div style={{ position: "absolute", bottom: "10px", left: "50%", transform: "translateX(-50%)", display: "flex", gap: "6px", padding: "4px 8px", borderRadius: "12px", background: "rgba(0,0,0,0.35)" }}>
+                {media.map((_, i) => (
+                  <span
+                    key={i}
+                    onClick={() => goToSlide(i)}
+                    style={{ width: "8px", height: "8px", borderRadius: "50%", background: i === slideIdx ? "#FF1493" : "rgba(255,255,255,0.45)", display: "block", transition: "background 0.2s", cursor: "pointer" }}
+                  />
+                ))}
+              </div>
             )}
           </div>
 
@@ -313,6 +330,7 @@ export default function FeedPost({ post, onLike, onDelete, onEdit, likedPosts = 
       <style>{`
         @keyframes fadeInUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
         @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        .feed-swipe-track::-webkit-scrollbar { display: none; height: 0; }
       `}</style>
     </div>
   );
