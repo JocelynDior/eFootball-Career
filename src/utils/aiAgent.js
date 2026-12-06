@@ -1,19 +1,17 @@
 // ─────────────────────────────────────────────────────────────────────────
-// AI Agent conversation engine — Groq tool-calling loop.
+// AI Agent conversation engine: Gemini tool-calling loop.
 // Read tools run immediately. Write tools pause the loop and hand back a
 // "pendingConfirmation" for the UI to show a Yes/No card before anything
 // is written to Firebase.
 // ─────────────────────────────────────────────────────────────────────────
 import { LEAGUE_MAP, getToolSchemas, isWriteTool, runReadTool, previewWriteTool, executeWriteTool } from "./aiAgentTools";
+import { GEMINI_MODEL, GEMINI_ENDPOINT } from "./groq";
 
-const GROQ_API_KEYS = [
-  { name: "VITE_CareerMode1", key: import.meta.env.VITE_CareerMode1 },
-  { name: "VITE_CareerMode2", key: import.meta.env.VITE_CareerMode2 },
-  { name: "VITE_CareerMode3", key: import.meta.env.VITE_CareerMode3 },
+const GEMINI_API_KEYS = [
+  { name: "VITE_Gemini1", key: import.meta.env.VITE_Gemini1 },
+  { name: "VITE_Gemini2", key: import.meta.env.VITE_Gemini2 },
+  { name: "VITE_Gemini3", key: import.meta.env.VITE_Gemini3 },
 ].filter((entry) => entry.key);
-
-const GROQ_MODEL = "openai/gpt-oss-120b"; // Groq's current recommended tool-use model (llama-3.3-70b-versatile was decommissioned Aug 16 2026)
-const GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
 
 const MAX_LOOP_ITERATIONS = 8;
 
@@ -35,21 +33,22 @@ Rules:
 5. If a tool errors (team not found, ambiguous match, blocked path), relay it and ask the user to clarify.
 6. Be concise. Use real numbers/names from tool results, never placeholders.`;
 
-async function callGroq(messages) {
+async function callGemini(messages) {
   const failures = [];
 
-  for (const { name, key } of GROQ_API_KEYS) {
+  for (const { name, key } of GEMINI_API_KEYS) {
     try {
-      const res = await fetch(GROQ_ENDPOINT, {
+      const res = await fetch(GEMINI_ENDPOINT, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Authorization": `Bearer ${key}` },
         body: JSON.stringify({
-          model: GROQ_MODEL,
+          model: GEMINI_MODEL,
           messages,
           tools: getToolSchemas(),
           tool_choice: "auto",
           temperature: 0.2,
-          max_tokens: 700, // Groq's TPM limit is checked against this declared value, not actual usage — keep it tight
+          reasoning_effort: "low",
+          max_tokens: 2048,
         }),
       });
       const data = await res.json();
@@ -71,6 +70,9 @@ async function callGroq(messages) {
     }
   }
 
+  if (failures.length === 0) {
+    throw new Error("No Gemini API key is configured (VITE_Gemini1, VITE_Gemini2, VITE_Gemini3).");
+  }
   const errorReport = failures
     .map((f, i) => `Key ${i + 1} [${f.name}]:\n  → ${f.detail}`)
     .join("\n\n");
@@ -117,7 +119,7 @@ export async function runAgentTurn(messages, iteration = 0) {
   }
   let assistantMessage;
   try {
-    assistantMessage = await callGroq(messages);
+    assistantMessage = await callGemini(messages);
   } catch (e) {
     return { status: "error", messages, error: e.message || String(e) };
   }
