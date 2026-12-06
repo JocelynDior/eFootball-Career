@@ -55,6 +55,7 @@ const EXPENSE_CATEGORIES = [
   "Loan Given",
   "Loan Repayments",
   "Fines",
+  "Contract Renewal",
   "Recurring Expense",
 ];
 
@@ -62,7 +63,9 @@ const ALL_MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct",
 
 function formatBalance(num) {
   if (num === undefined || num === null) return "€0.00";
-  return `€${Number(num).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const n = Number(num);
+  const abs = Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return n < 0 ? `-€${abs}` : `€${abs}`; // balances can go below zero
 }
 
 function formatAmount(num) {
@@ -1873,7 +1876,7 @@ export default function TeamManagementPage() {
         const amt = Number(tx.amount) || 0;
         return tx.type === "income" ? sum + amt : sum - amt;
       }, 0);
-      setBalance(Math.max(0, total));
+      setBalance(total); // not clamped: a club can be in the red
     });
     return () => unsub();
   }, [team]);
@@ -2011,8 +2014,8 @@ export default function TeamManagementPage() {
               fontFamily: "'Bebas Neue', sans-serif",
               fontSize: "clamp(3rem, 8vw, 5.5rem)",
               letterSpacing: "4px",
-              color: "#ff1493",
-              textShadow: "0 0 30px rgba(255,20,147,0.5)",
+              color: balance < 0 ? "#ff4d4d" : "#ff1493",
+              textShadow: balance < 0 ? "0 0 30px rgba(255,77,77,0.5)" : "0 0 30px rgba(255,20,147,0.5)",
               lineHeight: 1,
               wordBreak: "break-all",
             }}>
