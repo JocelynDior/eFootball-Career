@@ -1,77 +1,56 @@
 // ─────────────────────────────────────────────────────────────────────────
-// Squad-completion fines.
+// Squad fines.
 //
-// A club must have: a squad image, all 11 Starting XI slots filled, all 11
-// Original Squad names filled in, and all 12 Bench slots filled. Any club
-// with a manager that is missing any of these is fined 5,000,000 for every
-// full day it stays that way. There is no grace period.
+// A club with a manager is fined 1,000,000 per day ONLY if it has fewer than
+// 22 registered players (contract signed and not expired). Having fewer than
+// 25 players is fine.
 //
-// Safety rules (getting this wrong is worse than under-fining):
-//   • A club is NEVER fined for "today" — only for days that have fully
-//     finished, so a snapshot mid-day can't misjudge the day.
-//   • The very first check for a club (or the first after fines are
-//     re-enabled) only records a baseline. It never backfills, because we
-//     don't know what the squad looked like on earlier days.
-//   • A gap between two checks is only backfilled as fined when the squad
-//     was confirmed incomplete at BOTH the last check and this one — if it
-//     was complete at either end, none of the days in between are charged.
-//   • If the squad's data fails to load, that club is skipped for this run
-//     — never treated as incomplete because of a loading problem.
-//   • A club that is complete right now is never fined, full stop.
-//   • Each calendar day is claimed with a Firebase transaction before its
-//     fine is written, so the same day can never be charged twice even if
-//     two people load the app at the same moment.
+// The browser no longer sweeps for fines. A server job at 00:00 SAST finds the
+// clubs, the admin confirms Yes/No, and applyFineBatch() below writes the fine
+// once per club per date.
+//
+// Safety rules:
+//   • Each calendar date is claimed with a Firebase transaction BEFORE its fine
+//     is written, so the same date can never be charged twice, even if
+//     applyFineBatch runs twice or two people press Yes at once.
+//   • If the squad's data fails to load, that club is skipped, never treated
+//     as incomplete because of a loading problem.
+//   • Fines are automated, so a balance may go below zero.
 // ─────────────────────────────────────────────────────────────────────────
 import { db, PATHS } from "../firebase";
-import { ref, get, update, runTransaction } from "firebase/database";
+import { ref, get, update, remove, runTransaction } from "firebase/database";
 import { getSASTToday } from "./sastTime";
+import { MIN_REGISTERED, isRegistered, buildExpenseTx } from "./squadContracts";
 
-export const FINE_AMOUNT = 5_000_000;
+export const FINE_AMOUNT = 1_000_000;
 export const FINE_CATEGORY = "Fines";
-export const FINE_DESCRIPTION = "Incomplete Squad List";
-
-const ALL_MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+export const FINE_DESCRIPTION = "Squad fine";
 
 function dateToTs(dateStr) {
   const [y, m, d] = dateStr.split("-").map(Number);
   return Date.UTC(y, m - 1, d) - 2 * 3600000; // SAST midnight, same convention as the rest of the app
 }
-function addDays(dateStr, n) {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  dt.setUTCDate(dt.getUTCDate() + n);
-  return dt.toISOString().slice(0, 10);
-}
 
 /* ─── Completeness check ──────────────────────────────────────────────── */
-// Returns { ok, complete, missing } — ok:false means "couldn't confirm, skip
-// this club", never treated as incomplete.
+// Returns { ok, complete, missing[], registeredCount, required }.
+// ok:false means "couldn't confirm, skip this club", never treated as incomplete.
 export async function checkSquadCompleteness(team) {
   try {
-    const [infoSnap, squadSnap] = await Promise.all([
-      get(ref(db, `career_team_management/${team}/squad_info`)),
-      get(ref(db, `career_team_management/${team}/squad`)),
-    ]);
-    const info = infoSnap.val() || {};
-    const squad = squadSnap.val() || {};
-    const players = Object.values(squad);
-
-    const hasImage = !!info.image;
-    const original = Array.isArray(info.originalSquad) ? info.originalSquad : [];
-    const hasOriginal11 = original.filter((n) => (n || "").trim()).length >= 11;
-    const startingCount = players.filter((p) => p?.role === "starting" && (p.name || "").trim()).length;
-    const benchCount = players.filter((p) => p?.role === "bench" && (p.name || "").trim()).length;
+    const squadSnap = await get(ref(db, `career_team_management/${team}/squad`));
+    const players = Object.values(squadSnap.val() || {});
+    const now = Date.now();
+    const registeredCount = players.filter((p) => isRegistered(p, now)).length;
 
     const missing = [];
-    if (!hasImage) missing.push("squad image");
-    if (startingCount < 11) missing.push("starting XI");
-    if (!hasOriginal11) missing.push("original 11");
-    if (benchCount < 12) missing.push("bench");
+    if (registeredCount < MIN_REGISTERED) {
+      const n = MIN_REGISTERED - registeredCount;
+      missing.push(`${n} more registered player${n === 1 ? "" : "s"}`);
+    }
 
-    return { ok: true, complete: missing.length === 0, missing };
+    return { ok: true, complete: missing.length === 0, missing, registeredCount, required: MIN_REGISTERED };
   } catch (e) {
     console.error(`Squad fine check failed for ${team}:`, e);
-    return { ok: false, complete: null, missing: [] };
+    return { ok: false, complete: null, missing: [], registeredCount: 0, required: MIN_REGISTERED };
   }
 }
 
@@ -94,88 +73,65 @@ export async function setSquadFinesEnabled(enabled) {
   await update(ref(db), updates);
 }
 
-/* ─── One club's fine sweep ───────────────────────────────────────────── */
+/* ─── Writing the fine ────────────────────────────────────────────────── */
 async function claimDate(team, dateStr) {
   const result = await runTransaction(ref(db, `career_team_management/${team}/squad_info/finedDates/${dateStr}`), (cur) => {
-    if (cur) return; // already claimed — abort, don't overwrite
+    if (cur) return; // already claimed, abort, don't overwrite
     return true;
   });
   return result.committed;
 }
 
-async function fineDay(team, dateStr) {
-  const claimed = await claimDate(team, dateStr);
-  if (!claimed) return false;
+// Fine every club in `teams` for `dateStr` (YYYY-MM-DD), once each.
+// Returns { fined: string[], skipped: string[] }.
+//   fined   = clubs that got a 1,000,000 "Fines" transaction just now
+//   skipped = clubs already fined for that date, or that failed (never double-fined)
+export async function applyFineBatch(dateStr, teams, { by } = {}) {
+  const fined = [];
+  const skipped = [];
+  const sentBy = by || "System (Squad Fine)";
   const ts = dateToTs(dateStr);
-  const d = new Date(ts);
-  await update(ref(db), {
-    [`career_team_management/${team}/finance/transactions/squadfine_${dateStr}`]: {
-      type: "expense",
-      category: FINE_CATEGORY,
-      source: FINE_DESCRIPTION,
-      amount: FINE_AMOUNT,
-      month: ALL_MONTHS[d.getUTCMonth()],
-      monthIndex: d.getUTCMonth(),
-      year: d.getUTCFullYear(),
-      createdAt: ts,
-      debitDate: dateStr,
-      squadFine: true,
-      sentBy: "System (Squad Fine)",
-    },
-  });
-  return true;
-}
 
-async function sweepClub(team, enabledSince, yesterday) {
-  const statePath = `career_team_management/${team}/squad_info/fineState`;
-  const [stateSnap, check] = await Promise.all([get(ref(db, statePath)), checkSquadCompleteness(team)]);
-  if (!check.ok) return; // couldn't confirm — never guess
-
-  const state = stateSnap.val();
-  const today = getSASTToday();
-  const hasUsableBaseline = state && state.lastCheckedDate && state.lastCheckedDate >= enabledSince;
-
-  if (hasUsableBaseline && state.lastCheckedDate !== today) {
-    // Only backfill the gap when BOTH ends were confirmed incomplete.
-    if (state.lastCheckedComplete === false && check.complete === false) {
-      let d = addDays(state.lastCheckedDate, 1);
-      while (d <= yesterday) {
-        await fineDay(team, d);
-        d = addDays(d, 1);
-      }
-    }
-  }
-
-  await update(ref(db, statePath), { lastCheckedDate: today, lastCheckedComplete: check.complete });
-}
-
-/* ─── Whole-app sweep — call once per app load ────────────────────────── */
-export async function processSquadFinesForAllClubs() {
-  try {
-    const settings = await getSquadFinesSettings();
-    if (!settings.enabled) return;
-
-    const today = getSASTToday();
-    const yesterday = addDays(today, -1);
-    if (yesterday < settings.enabledSince) return; // not even one full day has passed yet
-
-    const accSnap = await get(ref(db, PATHS.accounts));
-    const accounts = accSnap.val() || {};
-    const teams = [...new Set(Object.values(accounts).filter((a) => a?.team).map((a) => a.team))];
-
-    for (const team of teams) {
+  for (const team of [...new Set(teams || [])]) {
+    try {
+      const claimed = await claimDate(team, dateStr);
+      if (!claimed) { skipped.push(team); continue; }
       try {
-        await sweepClub(team, settings.enabledSince, yesterday);
-      } catch (e) {
-        console.error(`Squad fine sweep failed for ${team}:`, e);
+        const tx = buildExpenseTx({
+          category: FINE_CATEGORY,
+          source: `${FINE_DESCRIPTION} - ${dateStr}`,
+          amount: FINE_AMOUNT,
+          sentBy,
+          extra: { debitDate: dateStr, squadFine: true },
+        });
+        // Dated to the day being fined, same convention as before.
+        const d = new Date(ts);
+        tx.createdAt = ts;
+        tx.monthIndex = d.getUTCMonth();
+        tx.month = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][d.getUTCMonth()];
+        tx.year = d.getUTCFullYear();
+        await update(ref(db), { [`career_team_management/${team}/finance/transactions/squadfine_${dateStr}`]: tx });
+        fined.push(team);
+      } catch (writeErr) {
+        // The claim went through but the fine did not: release it so the date can be retried.
+        console.error(`Fine write failed for ${team}:`, writeErr);
+        try { await remove(ref(db, `career_team_management/${team}/squad_info/finedDates/${dateStr}`)); } catch (e) { /* leave it */ }
+        skipped.push(team);
       }
+    } catch (e) {
+      console.error(`Fine claim failed for ${team}:`, e);
+      skipped.push(team);
     }
-  } catch (e) {
-    console.error("Squad fine sweep error:", e);
   }
+  return { fined, skipped };
 }
 
-/* ─── Admin overview: current status for every managed club ─────────────── */
+/* ─── Browser sweep: REMOVED ──────────────────────────────────────────── */
+// Kept as an empty function so existing imports (App.jsx) keep working.
+// The server job at 00:00 SAST plus applyFineBatch replace it.
+export async function processSquadFinesForAllClubs() {}
+
+/* ─── Admin overview: current status for every managed club ───────────── */
 export async function getAllSquadStatuses() {
   const accSnap = await get(ref(db, PATHS.accounts));
   const accounts = accSnap.val() || {};
