@@ -4,7 +4,7 @@ import { db, PATHS } from "../firebase";
 import { ref, onValue, update, get } from "firebase/database";
 import { useAdmin } from "../context/AdminContext";
 import {
-  STARTING_COUNT, BENCH_COUNT, RESERVE_MAX, SQUAD_MAX, MIN_REGISTERED, RENEWAL_FEE,
+  STARTING_COUNT, BENCH_COUNT, RESERVE_MAX, SQUAD_MAX, MIN_REGISTERED,
   activePlayers, expiredPlayers, squadCounts, squadTotals, swapPlayers, movePlayerToSlot,
 } from "../utils/squadContracts";
 import { getSquadFinesSettings, FINE_AMOUNT } from "../utils/squadFines";
@@ -13,7 +13,10 @@ import BackgroundVideo from "../components/BackgroundVideo";
 import TabBar from "../components/TabBar";
 import InlineSpinner from "../components/InlineSpinner";
 import SquadPlayerCard from "../components/SquadPlayerCard";
+import SquadPitch from "../components/SquadPitch";
 import PlayerContractModal from "../modals/PlayerContractModal";
+import FullSquadListModal from "../modals/FullSquadListModal";
+import { FORMATIONS, DEFAULT_FORMATION } from "../utils/formations";
 
 const STARTING_SLOTS = ["GK","RB","CB","CB","LB","CDM","CM","CM","RW","ST","LW"];
 // Trimmed from 12 to 11 slots.
@@ -153,6 +156,8 @@ export default function SquadPage() {
   const [swapSource, setSwapSource] = useState(null);
   const [swapError, setSwapError] = useState("");
   const [modal, setModal] = useState(null); // { player, role, slotIndex }
+  const [showFullList, setShowFullList] = useState(false);
+  const [formationId, setFormationId] = useState(DEFAULT_FORMATION);
 
   const team = manager?.team || adminTeam;
   const teamPath = team ? `career_team_management/${team}/squad` : null;
@@ -179,6 +184,24 @@ export default function SquadPage() {
     }, () => setPlayersLoaded(true));
     return () => unsub();
   }, [teamPath]);
+
+  // The formation the manager picked for this team (saved per team).
+  useEffect(() => {
+    if (!team) return;
+    const unsub = onValue(ref(db, `career_team_management/${team}/squad_info/formation`), snap => {
+      const v = snap.val();
+      setFormationId(FORMATIONS.some(f => f.id === v) ? v : DEFAULT_FORMATION);
+    });
+    return () => unsub();
+  }, [team]);
+
+  async function handleChangeFormation(id) {
+    setFormationId(id);
+    if (!team) return;
+    try {
+      await update(ref(db), { [`career_team_management/${team}/squad_info/formation`]: id });
+    } catch (e) { setSwapError("Could not save formation: " + e.message); }
+  }
 
   useEffect(() => {
     const unsub = onValue(ref(db, PATHS.accounts), snap => {
@@ -429,8 +452,8 @@ export default function SquadPage() {
         {/* Totals, calculated from signed, unexpired contracts */}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "16px", marginBottom: "20px" }}>
           {[
-            { label: "Total Squad Wages per Season", value: money(totals.wagesPerSeason) },
-            { label: "Total Squad Value", value: money(totals.value) },
+            { label: "Total Wages", value: money(totals.wagesPerSeason) },
+            { label: "Squad Value", value: money(totals.value) },
           ].map(({ label, value }) => (
             <div key={label} style={{ ...GLASS, borderRadius: "20px", padding: "28px 20px", textAlign: "center", minWidth: 0 }}>
               <div style={{ color: "rgba(255,255,255,0.5)", fontSize: "1.6rem", textTransform: "uppercase", letterSpacing: "1px", fontWeight: 700, marginBottom: "10px" }}>{label}</div>
@@ -438,6 +461,13 @@ export default function SquadPage() {
             </div>
           ))}
         </div>
+
+        <button
+          onClick={() => setShowFullList(true)}
+          style={{ width: "100%", padding: "32px 24px", marginBottom: "20px", background: "linear-gradient(135deg, rgba(255,20,147,0.22), rgba(255,20,147,0.06))", border: "1px solid rgba(255,20,147,0.5)", borderRadius: "20px", color: "#fff", fontFamily: "'Bebas Neue', sans-serif", fontSize: "3.2rem", letterSpacing: "3px", cursor: "pointer" }}
+        >
+          View Full Squad List
+        </button>
 
         {defaultError && (
           <div style={{ padding: "16px 24px", borderRadius: "12px", marginBottom: "20px", background: defaultError.startsWith("✅") ? "rgba(0,255,136,0.1)" : "rgba(255,50,50,0.1)", border: `1px solid ${defaultError.startsWith("✅") ? "rgba(0,255,136,0.3)" : "rgba(255,50,50,0.3)"}`, color: defaultError.startsWith("✅") ? "#00ff88" : "#ff6b6b", fontSize: "1.8rem" }}>
@@ -463,20 +493,6 @@ export default function SquadPage() {
           </div>
         )}
 
-        {/* Rules */}
-        <div style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: "14px", padding: "18px 24px", marginBottom: "24px" }}>
-          <div style={{ color: "rgba(255,255,255,0.75)", fontSize: "1.7rem", lineHeight: 1.7 }}>
-            Up to {SQUAD_MAX} players: Starting XI {STARTING_COUNT}, Bench {BENCH_COUNT}, Reserves {RESERVE_MAX}. Each player needs a name, squad number, wage per season and value, then a signed contract (30 days, renewal {money(RENEWAL_FEE)}). Fewer than {MIN_REGISTERED} registered players means a {money(FINE_AMOUNT)} fine per day.{" "}
-            <span
-              onClick={() => navigate("/rules-and-tutorials")}
-              style={{ color: "#FF1493", cursor: "pointer", fontWeight: 700, textDecoration: "underline" }}
-            >
-              View the Rules and Tutorials page
-            </span>{" "}
-            for more.
-          </div>
-        </div>
-
         {/* Tabs */}
         <TabBar tabs={SQUAD_TABS} activeTab={activeTab} onTabChange={setActiveTab} />
 
@@ -491,31 +507,46 @@ export default function SquadPage() {
             )}
             {swapError && <div style={{ color: "#ff6b6b", fontSize: "1.7rem", marginBottom: "16px", padding: "12px 16px", background: "rgba(255,0,0,0.1)", borderRadius: "10px" }}>{swapError}</div>}
 
-            {/* Starting XI */}
-            <SectionCard title="Starting XI" chip={counts.starting === STARTING_COUNT ? "✅ Full" : `${counts.starting} / ${STARTING_COUNT}`} chipOk={counts.starting === STARTING_COUNT}>
-              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                {STARTING_SLOTS.map((posLabel, i) => {
+            {/* Starting XI on the pitch, laid out by the chosen formation */}
+            <SectionCard
+              title="Starting XI"
+              chip={counts.starting === STARTING_COUNT ? "✅ Full" : `${counts.starting} / ${STARTING_COUNT}`}
+              chipOk={counts.starting === STARTING_COUNT}
+              action={
+                <select
+                  value={formationId}
+                  onChange={e => handleChangeFormation(e.target.value)}
+                  aria-label="Formation"
+                  style={{ padding: "10px 16px", background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.2)", borderRadius: "12px", color: "#fff", fontFamily: "inherit", fontWeight: 700, fontSize: "1.7rem", cursor: "pointer", outline: "none" }}
+                >
+                  {FORMATIONS.map(f => <option key={f.id} value={f.id}>{f.id}</option>)}
+                </select>
+              }
+            >
+              <SquadPitch
+                formationId={formationId}
+                renderSlot={(slot, i) => {
                   const p = getPlayerForSlot(startingPlayers, i);
                   return (
                     <SquadPlayerCard
-                      key={i} player={p} slotLabel={posLabel} now={now}
+                      variant="shirt" player={p} slotLabel={slot.pos} now={now}
                       expanded={!!p && expandedId === p.id} swapActive={swapActive} isSwapSource={!!p && swapSource?.id === p.id}
                       onTap={(pl) => (pl ? handleTapPlayer(pl) : handleTapEmpty("starting", i))}
                       onSwap={startSwap} onReview={openReview}
                     />
                   );
-                })}
-              </div>
+                }}
+              />
             </SectionCard>
 
-            {/* Bench */}
+            {/* Bench: shirts in a grid, 4 per row */}
             <SectionCard title="Bench" chip={counts.bench === BENCH_COUNT ? "✅ Full" : `${counts.bench} / ${BENCH_COUNT}`} chipOk={counts.bench === BENCH_COUNT}>
-              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "12px" }}>
                 {BENCH_SLOTS.map((posLabel, i) => {
                   const p = getPlayerForSlot(benchPlayers, i);
                   return (
                     <SquadPlayerCard
-                      key={i} player={p} slotLabel={posLabel} now={now}
+                      key={i} variant="shirt" player={p} slotLabel={posLabel} now={now}
                       expanded={!!p && expandedId === p.id} swapActive={swapActive} isSwapSource={!!p && swapSource?.id === p.id}
                       onTap={(pl) => (pl ? handleTapPlayer(pl) : handleTapEmpty("bench", i))}
                       onSwap={startSwap} onReview={openReview}
@@ -525,47 +556,35 @@ export default function SquadPage() {
               </div>
             </SectionCard>
 
-            {/* Reserves (max 3) */}
+            {/* Reserves (max 3): same shirt grid, plus icon on vacant slots */}
             <SectionCard
               title="Reserves"
               chip={`${counts.reserve} / ${RESERVE_MAX}`}
               chipOk={counts.reserve > 0 && counts.reserve <= RESERVE_MAX}
-              action={
-                <button
-                  onClick={openAddReserve}
-                  disabled={addDisabled}
-                  style={{ padding: "12px 24px", background: addDisabled ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.15)", borderRadius: "12px", color: addDisabled ? "rgba(255,255,255,0.3)" : "#fff", fontWeight: 700, fontSize: "1.8rem", cursor: addDisabled ? "not-allowed" : "pointer", transition: "all 0.2s" }}
-                >
-                  ➕ Add Player
-                </button>
-              }
             >
               {counts.reserve > RESERVE_MAX && (
                 <div style={{ color: "#ffcc33", fontSize: "1.6rem", marginBottom: "14px", padding: "12px 16px", background: "rgba(255,204,51,0.08)", border: "1px solid rgba(255,204,51,0.3)", borderRadius: "10px" }}>
-                  You have {counts.reserve} reserves, the maximum is {RESERVE_MAX}. Add Player is blocked until you are back to {RESERVE_MAX} or fewer. Swap a reserve into the Starting XI or Bench, or remove one.
+                  You have {counts.reserve} reserves, the maximum is {RESERVE_MAX}. Adding a reserve is blocked until you are back to {RESERVE_MAX} or fewer. Swap a reserve into the Starting XI or Bench, or remove one.
                 </div>
               )}
               {squadFull && counts.reserve <= RESERVE_MAX && (
                 <div style={{ color: "rgba(255,255,255,0.5)", fontSize: "1.5rem", marginBottom: "14px" }}>The squad is full ({SQUAD_MAX} players).</div>
               )}
-              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                {teamPath && !playersLoaded ? (
-                  <InlineSpinner label="LOADING RESERVES..." padding="40px 20px" />
-                ) : reservePlayers.length === 0 ? (
-                  <div style={{ textAlign: "center", padding: "40px", color: "rgba(255,255,255,0.2)", fontSize: "1.8rem" }}>
-                    No reserves added yet. Click "Add Player" to start.
-                  </div>
-                ) : (
-                  reservePlayers.map(p => (
+              {teamPath && !playersLoaded ? (
+                <InlineSpinner label="LOADING RESERVES..." padding="40px 20px" />
+              ) : (
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "12px" }}>
+                  {Array.from({ length: Math.max(RESERVE_MAX, reservePlayers.length) }, (_, i) => reservePlayers[i] || null).map((p, i) => (
                     <SquadPlayerCard
-                      key={p.id} player={p} slotLabel="RES" now={now}
-                      expanded={expandedId === p.id} swapActive={swapActive} isSwapSource={swapSource?.id === p.id}
-                      onTap={(pl) => pl && handleTapPlayer(pl)}
+                      key={p ? p.id : `vacant_${i}`} variant="shirt" player={p} slotLabel="RES" now={now}
+                      expanded={!!p && expandedId === p.id} swapActive={swapActive} isSwapSource={!!p && swapSource?.id === p.id}
+                      vacantDisabled={addDisabled}
+                      onTap={(pl) => (pl ? handleTapPlayer(pl) : openAddReserve())}
                       onSwap={startSwap} onReview={openReview}
                     />
-                  ))
-                )}
-              </div>
+                  ))}
+                </div>
+              )}
             </SectionCard>
 
             {/* Expired Contracts: left the club as free agents, not counted anywhere */}
@@ -598,6 +617,18 @@ export default function SquadPage() {
         )}
 
       </div>
+
+      {showFullList && (
+        <FullSquadListModal
+          names={[...startingPlayers, ...benchPlayers, ...reservePlayers]
+            .sort((x, y) => {
+              const order = { starting: 0, bench: 1, reserve: 2 };
+              return (order[x.role] - order[y.role]) || ((x.slotIndex ?? 0) - (y.slotIndex ?? 0));
+            })
+            .map(p => (p.name || "").trim() || "?")}
+          onClose={() => setShowFullList(false)}
+        />
+      )}
 
       {modal && (
         <PlayerContractModal
