@@ -17,7 +17,7 @@
 // CALCULATED from those fields and never stored.
 // ─────────────────────────────────────────────────────────────────────────
 import { db } from "../firebase";
-import { ref, get, set, update, push, runTransaction } from "firebase/database";
+import { ref, get, set, update, remove, push, runTransaction } from "firebase/database";
 
 /* ─── Constants (shared contract) ─────────────────────────────────────── */
 export const SQUAD_MAX = 25;
@@ -225,7 +225,8 @@ export function buildWageRecord(p, now = Date.now()) {
 
 async function loadPlayer(team, playerId) {
   const snap = await get(ref(db, `${squadPath(team)}/${playerId}`));
-  return snap.val();
+  const v = snap.val();
+  return v ? { ...v, id: playerId } : null; // the database key is the identity, not a stored id field
 }
 
 // First signing: charges the signing fee, starts a 90-day contract and sets up the
@@ -254,6 +255,7 @@ export async function signContract(team, playerId, by = "manager") {
         renewals: 0,
         signedBy: by === "admin" ? "admin" : "manager",
         wageBilling: "daily",
+        wageTeam: team, // the club whose daily wage record pays this contract
       };
     });
     if (!result.committed) return { ok: false, message: "This contract is already signed." };
@@ -276,21 +278,28 @@ export async function signContract(team, playerId, by = "manager") {
   }
 }
 
-// Delete a player. A signed player's daily wage record is stopped too, so no more
-// wages are charged. Debits already written stay in the finance history.
+// Delete a player by his database key. The player is removed first and checked, so a failed
+// delete is reported instead of looking like it worked. His daily wage record is then stopped
+// as a separate step: a problem there never blocks the delete (Team Management also cancels any
+// wage record whose player is no longer in the squad). Debits already written stay in the history.
 export async function deletePlayer(team, playerId) {
   try {
     if (!playerId) return { ok: false, message: "Player not found." };
-    const wagePath = `${recurringPath(team)}/${wageRecordKey(playerId)}`;
-    const [playerSnap, wageSnap] = await Promise.all([get(ref(db, `${squadPath(team)}/${playerId}`)), get(ref(db, wagePath))]);
-    const updates = { [`${squadPath(team)}/${playerId}`]: null };
-    const wageStatus = wageSnap.val()?.status;
-    if (wageSnap.exists() && wageStatus !== "completed" && wageStatus !== "cancelled") {
-      updates[`${wagePath}/status`] = "cancelled";
-      updates[`${wagePath}/cancelledAt`] = Date.now();
+    const playerPath = `${squadPath(team)}/${playerId}`;
+    await remove(ref(db, playerPath));
+    const check = await get(ref(db, playerPath));
+    if (check.exists()) return { ok: false, message: "The player is still in the squad after deleting. Check your permissions and try again." };
+
+    try {
+      const wagePath = `${recurringPath(team)}/${wageRecordKey(playerId)}`;
+      const wageSnap = await get(ref(db, wagePath));
+      const status = wageSnap.val()?.status;
+      if (wageSnap.exists() && status !== "completed" && status !== "cancelled") {
+        await update(ref(db, wagePath), { status: "cancelled", cancelledAt: Date.now() });
+      }
+    } catch (e) {
+      console.error("Could not stop the wage record for", playerId, e);
     }
-    if (!playerSnap.exists() && Object.keys(updates).length === 1) return { ok: true, message: "Player was already removed." };
-    await update(ref(db), updates);
     return { ok: true, message: "Player deleted." };
   } catch (e) {
     console.error("deletePlayer failed:", e);
@@ -333,7 +342,7 @@ export async function renewContract(team, playerId, { name, by = "manager" } = {
 export async function renewExpiring(team, { withinDays = REMINDER_DAYS, by = "manager" } = {}) {
   try {
     const snap = await get(ref(db, squadPath(team)));
-    const players = Object.values(snap.val() || {});
+    const players = Object.entries(snap.val() || {}).map(([key, v]) => ({ ...v, id: key }));
     const now = Date.now();
     const due = players.filter((p) => isRegistered(p, now) && daysLeft(p, now) > 0 && daysLeft(p, now) <= withinDays);
     const count = due.length;
