@@ -1,7 +1,11 @@
 // ─────────────────────────────────────────────────────────────────────────
-// AI provider layer — Gemini is primary, Groq is the fallback used only if
-// every Gemini key fails. Both speak the OpenAI chat/completions format, so
-// the same request/response shape works for either provider.
+// AI provider layer: Gemini only. Several Gemini keys are tried in order, and
+// the next one is used when a key fails. Gemini's OpenAI-compatible endpoint
+// uses the chat/completions request and response shape.
+//
+// The exported names (askGroq, fetchPlayerStats, ...) are kept on purpose so
+// TeamModal, AddPlayerModal, StadiumModal, PlayerPopupModal and
+// TransferMarketPage need no change.
 // ─────────────────────────────────────────────────────────────────────────
 
 const GEMINI_API_KEYS = [
@@ -10,45 +14,28 @@ const GEMINI_API_KEYS = [
   { name: "VITE_Gemini3", key: import.meta.env.VITE_Gemini3 },
 ].filter((entry) => entry.key);
 
-const GROQ_API_KEYS = [
-  { name: "VITE_CareerMode1", key: import.meta.env.VITE_CareerMode1 },
-  { name: "VITE_CareerMode2", key: import.meta.env.VITE_CareerMode2 },
-  { name: "VITE_CareerMode3", key: import.meta.env.VITE_CareerMode3 },
-].filter((entry) => entry.key);
+export const GEMINI_MODEL = "gemini-3.6-flash";
+export const GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
 
-const GEMINI_MODEL = "gemini-3.6-flash";
-const GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
-
-const GROQ_MODEL = "openai/gpt-oss-120b";
-const GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
-
-// Gemini keys are tried first (primary). Groq keys are only reached once
-// every Gemini key has failed (fallback).
-const AI_PROVIDERS = [
-  ...GEMINI_API_KEYS.map((e) => ({ ...e, provider: "Gemini", endpoint: GEMINI_ENDPOINT, model: GEMINI_MODEL })),
-  ...GROQ_API_KEYS.map((e) => ({ ...e, provider: "Groq", endpoint: GROQ_ENDPOINT, model: GROQ_MODEL })),
-];
-
-// Name kept as `askGroq` so existing imports elsewhere in the app don't need to change.
 export async function askGroq(systemPrompt, userPrompt) {
   const failures = [];
 
-  for (const { name, key, provider, endpoint, model } of AI_PROVIDERS) {
+  for (const { name, key } of GEMINI_API_KEYS) {
     try {
-      const res = await fetch(endpoint, {
+      const res = await fetch(GEMINI_ENDPOINT, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "Authorization": `Bearer ${key}`,
         },
         body: JSON.stringify({
-          model,
+          model: GEMINI_MODEL,
           messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: userPrompt },
           ],
           temperature: 0.3,
-          ...(provider === "Gemini" ? { reasoning_effort: "low" } : {}),
+          reasoning_effort: "low",
         }),
       });
       const data = await res.json();
@@ -61,22 +48,25 @@ export async function askGroq(systemPrompt, userPrompt) {
           err.message ? `Message: ${err.message}` : null,
           err.param ? `Param: ${err.param}` : null,
         ].filter(Boolean).join(" | ");
-        failures.push({ name: `${provider}/${name}`, detail });
+        failures.push({ name: `Gemini/${name}`, detail });
         continue;
       }
       return data.choices[0].message.content;
     } catch (err) {
-      failures.push({ name: `${provider}/${name}`, detail: `Network/Parse Error: ${err.message || "Unknown error"}` });
+      failures.push({ name: `Gemini/${name}`, detail: `Network/Parse Error: ${err.message || "Unknown error"}` });
     }
   }
 
+  if (failures.length === 0) {
+    throw new Error("No Gemini API key is configured (VITE_Gemini1, VITE_Gemini2, VITE_Gemini3).");
+  }
   const errorReport = failures
     .map((f, i) => `Key ${i + 1} [${f.name}]:\n  → ${f.detail}`)
     .join("\n\n");
   throw new Error(`All API keys failed:\n\n${errorReport}`);
 }
 
-function cleanGroqResponse(raw) {
+function cleanAiResponse(raw) {
   const stripped = raw
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
     .replace(/```json|```/g, "")
@@ -111,7 +101,7 @@ Return exactly this JSON structure:
 }`;
 
   const raw = await askGroq(system, `Player: ${playerName}`);
-  const clean = cleanGroqResponse(raw);
+  const clean = cleanAiResponse(raw);
   return JSON.parse(clean);
 }
 
@@ -147,7 +137,7 @@ export async function fetchTop50Players(onProgress) {
     if (onProgress) onProgress(batch.start, batch.end);
     const prompt = `List the top 50 most expensive football players in the world as of today, ranked by market value. Return players ranked ${batch.start} to ${batch.end} as a JSON array. Only return the array, no other text.`;
     const raw = await askGroq(system, prompt);
-    const clean = cleanGroqResponse(raw);
+    const clean = cleanAiResponse(raw);
     try {
       const players = JSON.parse(clean);
       if (Array.isArray(players)) allPlayers.push(...players);
