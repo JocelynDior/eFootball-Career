@@ -4,6 +4,11 @@ import { getStatus, STATUS_LABELS, daysLeft, squadRoleLabel } from "../utils/squ
 // status label and the loan labels that exist today.
 // Tap the card to reveal two small icons: Swap and Review.
 // While a swap is in progress (swapActive), a tap picks the second card.
+//
+// variant="shirt": the player is drawn as a shirt (squad number on the shirt,
+// name under it, "?" where the number or name is missing). Tapping a shirt
+// enlarges it in place and pops up two icons: Swap and Edit. Empty slots show a
+// plus icon. Used on the pitch (Starting XI), the bench and the reserves.
 
 const STATUS_STYLE = {
   invalid: { color: "#ff6b6b", bg: "rgba(255,80,80,0.12)", border: "rgba(255,80,80,0.45)" },
@@ -43,6 +48,91 @@ function ReviewIcon() {
   );
 }
 
+function EditIcon() {
+  return (
+    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" />
+    </svg>
+  );
+}
+
+const shirtIconBtn = {
+  width: "52px", height: "52px", borderRadius: "50%", cursor: "pointer",
+  background: "rgba(10,0,21,0.92)", border: "1px solid rgba(255,255,255,0.35)",
+  color: "#fff", display: "flex", alignItems: "center", justifyContent: "center",
+  fontFamily: "inherit", padding: 0, boxShadow: "0 4px 14px rgba(0,0,0,0.5)",
+};
+
+// Shirt outline shared by filled and empty shirts (viewBox 0 0 100 100).
+const SHIRT_PATH = "M30 8 L10 20 L2 42 L18 48 L22 40 L22 92 L78 92 L78 40 L82 48 L98 42 L90 20 L70 8 Q60 20 50 20 Q40 20 30 8 Z";
+
+function ShirtCard({ player, slotLabel, now, expanded, swapActive, isSwapSource, vacantDisabled, onTap, onSwap, onReview }) {
+  // ── Empty slot: dashed shirt with a plus ──
+  if (!player) {
+    const blocked = vacantDisabled || (swapActive && slotLabel === "RES"); // reserves cannot be swapped into
+    return (
+      <div
+        onClick={() => { if (!blocked) onTap?.(null); }}
+        style={{ position: "relative", width: "100%", minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center", cursor: blocked ? "not-allowed" : "pointer", opacity: blocked ? 0.35 : 1, transition: "all 0.2s" }}
+      >
+        <svg viewBox="0 0 100 100" style={{ width: "100%", maxWidth: "110px", display: "block", overflow: "visible" }} aria-label={`Empty ${slotLabel} slot`}>
+          <path d={SHIRT_PATH} fill={swapActive && !blocked ? "rgba(255,20,147,0.18)" : "rgba(0,0,0,0.28)"} stroke={swapActive && !blocked ? "#FF1493" : "rgba(255,255,255,0.45)"} strokeWidth="2.5" strokeDasharray="6 5" strokeLinejoin="round" />
+          <path d="M50 44 V76 M34 60 H66" stroke={swapActive && !blocked ? "#FF69B4" : "rgba(255,255,255,0.7)"} strokeWidth="6" strokeLinecap="round" />
+        </svg>
+        <div style={{ color: swapActive && !blocked ? "#FF69B4" : "rgba(255,255,255,0.75)", fontWeight: 700, fontSize: "1.4rem", marginTop: "4px", textShadow: "0 1px 3px rgba(0,0,0,0.9)" }}>
+          {swapActive && !blocked ? "Move here" : slotLabel}
+        </div>
+      </div>
+    );
+  }
+
+  const status = getStatus(player, now);
+  const st = STATUS_STYLE[status];
+  const isLoanedOut = player.loanStatus === "out";
+  const isLoanedIn = player.loanStatus === "in";
+  const number = Number(player.squadNumber) > 0 ? String(player.squadNumber) : "?";
+  const name = (player.name || "").trim() || "?";
+  const showIcons = expanded && !swapActive;
+
+  return (
+    <div style={{ position: "relative", width: "100%", minWidth: 0, zIndex: expanded ? 30 : 1 }}>
+      <div
+        onClick={() => onTap?.(player)}
+        style={{
+          display: "flex", flexDirection: "column", alignItems: "center", cursor: "pointer",
+          transform: expanded ? "scale(1.45)" : "scale(1)", transformOrigin: "50% 40%",
+          transition: "transform 0.2s ease", opacity: isLoanedOut ? 0.6 : 1,
+        }}
+      >
+        <svg viewBox="0 0 100 100" style={{ width: "100%", maxWidth: "110px", display: "block", overflow: "visible", filter: isSwapSource ? "drop-shadow(0 0 8px #FF1493)" : "drop-shadow(0 2px 3px rgba(0,0,0,0.5))" }} aria-label={`${name}, number ${number}`}>
+          <path d={SHIRT_PATH} fill="#d6126f" stroke={isSwapSource ? "#FF69B4" : st.color} strokeWidth={isSwapSource ? 4 : 3} strokeLinejoin="round" />
+          <text x="50" y="68" textAnchor="middle" fontSize="36" fontWeight="800" fill="#fff" fontFamily="'Bebas Neue', 'Inter', sans-serif">{number}</text>
+        </svg>
+        <div style={{ color: "#fff", fontWeight: 700, fontSize: "1.4rem", marginTop: "4px", maxWidth: "100%", textAlign: "center", textShadow: "0 1px 3px rgba(0,0,0,0.9)", overflow: "hidden", textOverflow: expanded ? "clip" : "ellipsis", whiteSpace: expanded ? "normal" : "nowrap", wordBreak: "break-word", lineHeight: 1.15 }}>
+          {name}
+        </div>
+        {isLoanedOut && <div style={{ color: "#ffaa44", fontWeight: 700, fontSize: "1.1rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)" }}>On loan</div>}
+        {isLoanedIn && <div style={{ color: "#ffaa44", fontWeight: 700, fontSize: "1.1rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)" }}>Loan in</div>}
+        {isSwapSource && <div style={{ color: "#FF69B4", fontWeight: 700, fontSize: "1.1rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)" }}>Swapping…</div>}
+      </div>
+
+      {/* Two icons pop up under the enlarged shirt: Swap and Edit */}
+      {showIcons && (
+        <div style={{ position: "absolute", left: "50%", top: "100%", transform: "translate(-50%, 34px)", display: "flex", gap: "12px", zIndex: 31 }}>
+          {!isLoanedOut && (
+            <button type="button" aria-label="Swap" title="Swap" onClick={(e) => { e.stopPropagation(); onSwap?.(player); }} style={shirtIconBtn}>
+              <SwapIcon />
+            </button>
+          )}
+          <button type="button" aria-label="Edit" title="Edit" onClick={(e) => { e.stopPropagation(); onReview?.(player); }} style={shirtIconBtn}>
+            <EditIcon />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function SquadPlayerCard({
   player,            // the player, or null for an empty slot
   slotLabel,         // position label of the slot, e.g. "GK"
@@ -54,7 +144,18 @@ export default function SquadPlayerCard({
   onTap,             // (player|null) => void
   onSwap,            // (player) => void
   onReview,          // (player) => void
+  vacantDisabled = false, // shirt variant: an empty slot that cannot be tapped
 }) {
+  if (variant === "shirt") {
+    return (
+      <ShirtCard
+        player={player} slotLabel={slotLabel} now={now} expanded={expanded} swapActive={swapActive}
+        isSwapSource={isSwapSource} vacantDisabled={vacantDisabled}
+        onTap={onTap} onSwap={onSwap} onReview={onReview}
+      />
+    );
+  }
+
   // ── Empty slot ──
   if (!player) {
     return (
