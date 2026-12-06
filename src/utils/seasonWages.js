@@ -8,10 +8,11 @@
 // total player wages for that season, once, as ONE expense transaction.
 // Switching to the same or an already-charged season only switches, no charge.
 //
-// Players signed with a daily wage record (contract.wageBilling === "daily") are
-// already billed every day, so this charge skips them. It still covers players
-// signed before daily wages existed, and players whose contract was renewed
-// (the daily record covers the first 90 days only).
+// Players signed with a daily wage record (contract.wageBilling === "daily") by THIS
+// club are already billed every day, so this charge skips them. It still covers players
+// signed before daily wages existed, players whose contract was renewed (the daily
+// record covers the first 90 days only) and players who arrived from another club by a
+// transfer (the daily record belongs to the club that signed them).
 // ─────────────────────────────────────────────────────────────────────────
 import { db, PATHS } from "../firebase";
 import { ref, get, set, update, remove, onValue, runTransaction } from "firebase/database";
@@ -35,14 +36,14 @@ export function listenCurrentSeason(callback) {
   });
 }
 
-// Paid by a running daily wage record, so not part of the season-change charge.
-function onDailyWage(p) {
-  return p.contract?.wageBilling === "daily" && !(Number(p.contract?.renewals) > 0);
+// Paid by a running daily wage record of this club, so not part of the season-change charge.
+function onDailyWage(p, team) {
+  return p.contract?.wageBilling === "daily" && p.contract?.wageTeam === team && !(Number(p.contract?.renewals) > 0);
 }
 
-function squadWages(players, now) {
+function squadWages(players, now, team) {
   return players
-    .filter((p) => isRegistered(p, now) && !onDailyWage(p))
+    .filter((p) => isRegistered(p, now) && !onDailyWage(p, team))
     .reduce((sum, p) => sum + (Number(p.wagePerSeason) || 0), 0);
 }
 
@@ -75,7 +76,7 @@ export async function changeSeason(newSeason, { by = "Admin" } = {}) {
     for (const team of teams) {
       try {
         const squadSnap = await get(ref(db, `career_team_management/${team}/squad`));
-        const total = squadWages(Object.values(squadSnap.val() || {}), now);
+        const total = squadWages(Object.values(squadSnap.val() || {}), now, team);
         totals.push({ team, total });
         if (total <= 0) continue; // nothing to deduct
         // Fixed id per season: writing it twice can never double-charge.
