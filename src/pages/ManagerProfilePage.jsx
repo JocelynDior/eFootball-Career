@@ -48,7 +48,9 @@ const TABS = [
 
 function formatBalance(num) {
   if (num === undefined || num === null) return "€0.00";
-  return `€${Number(num).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const n = Number(num);
+  const abs = Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return n < 0 ? `-€${abs}` : `€${abs}`; // balances can go below zero
 }
 
 function StatBlock({ icon, label, value }) {
@@ -104,7 +106,7 @@ export default function ManagerProfilePage() {
         const amt = Number(tx.amount) || 0;
         return tx.type === "income" ? sum + amt : sum - amt;
       }, 0);
-      setTeamBalance(Math.max(0, total));
+      setTeamBalance(total); // not clamped: a club can be in the red
     });
     return () => unsub();
   }, [manager?.team]);
