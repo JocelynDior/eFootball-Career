@@ -146,8 +146,9 @@ async function processRecurringTransactions(team) {
             const amount = Math.min(dailyAmount, remaining);
             writes.push({
               type: isIncome ? "income" : "expense",
-              category: isIncome ? "Recurring Income" : "Recurring Expense",
+              category: isIncome ? "Recurring Income" : rec.kind === "playerWage" ? "Player Wages" : "Recurring Expense",
               source: rec.description || (isIncome ? "Recurring Income" : "Recurring"),
+              ...(rec.kind === "playerWage" ? { recurringKind: "playerWage" } : {}),
               amount,
               month: ALL_MONTHS[cursor.getMonth()],
               monthIndex: cursor.getMonth(),
@@ -480,7 +481,26 @@ function StadiumTab({ team, isAdmin, onEditStadium }) {
   const [underConstruction, setUnderConstruction] = useState(false);
   const [savingConstruction, setSavingConstruction] = useState(false);
   const [homeGamesCount, setHomeGamesCount] = useState(0);
+  const [sponsorText, setSponsorText] = useState("");
   const timerRef = useRef(null);
+
+  // ── Latest two sponsors from the Finance tab ("Emirates & Adidas") ───
+  useEffect(() => {
+    if (!team) return;
+    const unsub = onValue(ref(db, `career_team_management/${team}/finance/transactions`), snap => {
+      const txs = Object.values(snap.val() || {})
+        .filter(t => t.type === "income" && t.category === "Sponsorship" && t.source && String(t.source).trim())
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      const names = [];
+      for (const t of txs) {
+        const name = String(t.source).trim();
+        if (!names.some(n => n.toLowerCase() === name.toLowerCase())) names.push(name);
+        if (names.length === 2) break;
+      }
+      setSponsorText(names.join(" & "));
+    });
+    return () => unsub();
+  }, [team]);
 
   useEffect(() => {
     if (!team) return;
@@ -720,31 +740,23 @@ function StadiumTab({ team, isAdmin, onEditStadium }) {
       <div style={{ ...GLASS, borderRadius: "20px", overflow: "hidden", marginBottom: "28px" }}>
         {[
           {
-            label: "🎟️ Tickets Sold This Season",
-            value: capacity > 0
-              ? `${ticketsSold.toLocaleString()} (${homeGamesCount} home game${homeGamesCount !== 1 ? "s" : ""})`
-              : "—",
+            label: "Stadium Tickets Sold",
+            value: capacity > 0 ? ticketsSold.toLocaleString() : "—",
+            info: capacity > 0 ? `${homeGamesCount} home game${homeGamesCount !== 1 ? "s" : ""}` : null,
           },
           {
-            label: "💶 Standard Ticket Price",
-            value: data.ticketPrice ? `€${Number(data.ticketPrice).toLocaleString()}` : "—",
+            label: "Sponsor",
+            value: sponsorText || "—",
           },
           {
-            label: "💰 Stadium Income",
+            label: "Stadium Revenue",
             value: stadiumIncome > 0 ? `€${stadiumIncome.toLocaleString()}` : "—",
           },
-          {
-            label: "💸 Stadium Expenses Per Game",
-            value: data.expensesPerGame ? `€${Number(data.expensesPerGame).toLocaleString()}` : "—",
-          },
-          {
-            label: "🤝 Sponsorship Deals",
-            value: data.sponsorshipDeals || "—",
-          },
-        ].map(({ label, value }, i) => (
-          <div key={label} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "40px 56px", borderBottom: i < 4 ? "1px solid rgba(255,20,147,0.1)" : "none", background: i % 2 === 0 ? "rgba(255,255,255,0.02)" : "transparent" }}>
+        ].map(({ label, value, info }, i, arr) => (
+          <div key={label} style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center", gap: "12px", padding: "40px 24px", borderBottom: i < arr.length - 1 ? "1px solid rgba(255,20,147,0.1)" : "none", background: i % 2 === 0 ? "rgba(255,255,255,0.02)" : "transparent" }}>
             <span style={{ color: "rgba(255,255,255,0.6)", fontSize: "2.6rem" }}>{label}</span>
-            <span style={{ color: "#fff", fontWeight: 700, fontSize: "2.8rem" }}>{value}</span>
+            <span style={{ color: "#fff", fontWeight: 700, fontSize: "3.2rem", overflowWrap: "anywhere" }}>{value}</span>
+            {info && <span style={{ color: "rgba(255,255,255,0.4)", fontSize: "1.8rem" }}>{info}</span>}
           </div>
         ))}
       </div>
@@ -1585,11 +1597,11 @@ function FinanceTab({ team, isAdmin }) {
       <ClubLoansSection team={team} isAdmin={isAdmin} />
 
       {/* ── Active Recurring Transactions (Admin) ── */}
-      {isAdmin && recurringList.length > 0 && (
+      {isAdmin && recurringList.some(rec => rec.kind !== "playerWage") && (
         <div style={{ ...GLASS, borderRadius: "20px", padding: "48px", marginBottom: "40px" }}>
           <div style={{ color: "#ffaa44", fontFamily: "'Bebas Neue', sans-serif", fontSize: "2.8rem", letterSpacing: "3px", marginBottom: "28px" }}>🔁 RECURRING TRANSACTIONS</div>
           <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-            {recurringList.map(rec => {
+            {recurringList.filter(rec => rec.kind !== "playerWage").map(rec => {
               const isRecIncome = rec.type === "income";
               const accentColor = isRecIncome ? "#00ff88" : "#ffaa44";
               const accentBg = isRecIncome ? "rgba(0,255,136,0.06)" : "rgba(255,170,0,0.06)";
@@ -1660,18 +1672,20 @@ function FinanceTab({ team, isAdmin }) {
                 >
                   <div style={{ display: "flex", alignItems: "center", gap: "32px" }}>
                     <div style={{ width: "112px", height: "112px", background: isIncome ? "rgba(0,255,136,0.15)" : "rgba(255,100,100,0.15)", borderRadius: "20px", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "3.6rem", flexShrink: 0 }}>
-                      {tx.kitSalesId ? "👕" : tx.recurringId ? "🔁" : isIncome ? "💰" : "📤"}
+                      {tx.kitSalesId ? "👕" : tx.recurringKind === "playerWage" ? "📤" : tx.recurringId ? "🔁" : isIncome ? "💰" : "📤"}
                     </div>
                     <div>
-                      <div style={{ color: "#fff", fontWeight: 700, fontSize: "2.2rem" }}>{tx.category}</div>
-                      {tx.source && <div style={{ color: "rgba(255,255,255,0.45)", fontSize: "1.8rem", marginTop: "4px" }}>{tx.source}</div>}
+                      <div style={{ color: "#fff", fontWeight: 700, fontSize: "2.2rem" }}>{tx.recurringKind === "playerWage" ? (tx.source || tx.category) : tx.category}</div>
+                      {tx.source && tx.recurringKind !== "playerWage" && <div style={{ color: "rgba(255,255,255,0.45)", fontSize: "1.8rem", marginTop: "4px" }}>{tx.source}</div>}
                       <div style={{ color: "rgba(255,255,255,0.3)", fontSize: "1.7rem", marginTop: "6px" }}>
                         {tx.createdAt ? formatDateOnly(tx.createdAt) : `${tx.month} ${tx.year}`}
                       </div>
                     </div>
                   </div>
                   <div style={{ color: isIncome ? "#00ff88" : "#ff6b6b", fontFamily: "'Bebas Neue', sans-serif", fontSize: "3.2rem", letterSpacing: "1px", fontWeight: 700 }}>
-                    {isIncome ? "+" : "−"}{formatAmount(tx.amount)}
+                    {isIncome ? "+" : "−"}{tx.recurringKind === "playerWage"
+                      ? `€${Number(tx.amount).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                      : formatAmount(tx.amount)}
                   </div>
                 </div>
               );
@@ -1820,6 +1834,25 @@ function TransactionEditPopup({ tx, team, isAdmin, onClose }) {
 }
 
 // ─── MAIN PAGE ─────────────────────────────────────────────────────────────
+// ─── BUDGET BLOCK (same look as the manager profile stat blocks) ──────────
+function BudgetBlock({ icon, label, value, valueColor, valueShadow }) {
+  return (
+    <div style={{
+      ...GLASS,
+      borderRadius: "22px",
+      padding: "28px 12px",
+      minWidth: 0,
+      display: "flex", flexDirection: "column", alignItems: "center",
+      justifyContent: "center", textAlign: "center",
+      gap: "10px",
+    }}>
+      <div style={{ fontSize: "clamp(2.4rem, 5vw, 3.6rem)" }}>{icon}</div>
+      <div style={{ color: "rgba(255,255,255,0.45)", fontSize: "clamp(1.2rem, 3vw, 2.1rem)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "1px" }}>{label}</div>
+      <div style={{ color: valueColor || "#fff", textShadow: valueShadow || "none", fontWeight: 700, fontSize: "clamp(1.5rem, 3.6vw, 3rem)", lineHeight: 1.1, maxWidth: "100%", overflowWrap: "anywhere" }}>{value}</div>
+    </div>
+  );
+}
+
 export default function TeamManagementPage() {
   const navigate = useNavigate();
   const { isAdmin, manager, teamIconsCache, managerLoading } = useAdmin();
@@ -2007,21 +2040,19 @@ export default function TeamManagementPage() {
           {isAdmin && adminTeam && (
             <div style={{ color: "#ffaa44", fontSize: "1.2rem", marginBottom: "8px", fontWeight: 700 }}>👁️ Admin View</div>
           )}
-          <div style={{ marginTop: "12px" }}>
-            <div style={{ color: "rgba(255,255,255,0.4)", fontSize: "1.2rem", textTransform: "uppercase", letterSpacing: "2px", marginBottom: "4px" }}>Balance</div>
-            {/* ── HOT PINK BALANCE ── */}
-            <div style={{
-              fontFamily: "'Bebas Neue', sans-serif",
-              fontSize: "clamp(3rem, 8vw, 5.5rem)",
-              letterSpacing: "4px",
-              color: balance < 0 ? "#ff4d4d" : "#ff1493",
-              textShadow: balance < 0 ? "0 0 30px rgba(255,77,77,0.5)" : "0 0 30px rgba(255,20,147,0.5)",
-              lineHeight: 1,
-              wordBreak: "break-all",
-            }}>
-              {formatBalance(balance)}
-            </div>
-          </div>
+        </div>
+
+        {/* ── BUDGET BLOCKS: Wage Budget | Total Balance | Transfer Budget ── */}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "12px", marginBottom: "36px" }}>
+          <BudgetBlock icon="💼" label="Wage Budget" value={formatBalance(balance * 0.3)} />
+          <BudgetBlock
+            icon="💰"
+            label="Total Balance"
+            value={formatBalance(balance)}
+            valueColor={balance < 0 ? "#ff4d4d" : "#ff1493"}
+            valueShadow={balance < 0 ? "0 0 30px rgba(255,77,77,0.5)" : "0 0 30px rgba(255,20,147,0.5)"}
+          />
+          <BudgetBlock icon="🔄" label="Transfer Budget" value={formatBalance(balance * 0.7)} />
         </div>
 
         <div style={{ height: "1px", background: "linear-gradient(to right, transparent, rgba(255,20,147,0.4), transparent)", marginBottom: "28px" }} />
