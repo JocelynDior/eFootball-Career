@@ -117,8 +117,23 @@ async function processRecurringTransactions(team) {
       const txSnap = await get(ref(db, `career_team_management/${team}/finance/transactions`));
       const txData = txSnap.val() || {};
 
+      // Player wage records stop when the player has left the squad (sold, loaned, deleted by any
+      // screen). If the squad can't be read, nothing is cancelled.
+      let squadKeys = null;
+      if (Object.values(recurringData).some(r => r.kind === "playerWage" && r.status !== "completed" && r.status !== "cancelled")) {
+        try {
+          const squadSnap = await get(ref(db, `career_team_management/${team}/squad`));
+          squadKeys = new Set(Object.keys(squadSnap.val() || {}));
+        } catch (e) { squadKeys = null; }
+      }
+
       for (const [rid, rec] of Object.entries(recurringData)) {
         if (rec.status === "completed" || rec.status === "cancelled") continue;
+
+        if (rec.kind === "playerWage" && squadKeys && rec.playerId && !squadKeys.has(rec.playerId)) {
+          await update(ref(db, `career_team_management/${team}/finance/recurring/${rid}`), { status: "cancelled", cancelledAt: Date.now() });
+          continue;
+        }
 
         const isIncome = rec.type === "income";
         const dailyAmount = Number(rec.dailyAmount);
