@@ -5,13 +5,19 @@
 //   role         = the SECTION: "starting" | "bench" | "reserve"
 //   squadRole    = "captain" | "viceCaptain" | "keyPlayer" | "starter" | "rotation"
 //   squadNumber, wagePerSeason, value = mandatory numbers
-//   contract     = { signedAt, expiresAt, renewals, signedBy }  (absent until signed)
+//   contract     = { signedAt, expiresAt, renewals, signedBy, wageBilling }  (absent until signed)
+//                  wageBilling "daily" = the wage is billed by a daily wage record (below)
+//
+// Signing a player: pays the signing fee, starts a 90-day contract and creates a
+// recurring wage record at career_team_management/{team}/finance/recurring/wage_{playerId}
+//   { kind: "playerWage", description: "[Name] Wages", dailyAmount: wage / 90, totalCap, ... }
+// which Team Management turns into one "Player Wages" debit per day.
 //
 // Everything derived (complete / registered / expired / days left / totals) is
 // CALCULATED from those fields and never stored.
 // ─────────────────────────────────────────────────────────────────────────
 import { db } from "../firebase";
-import { ref, get, update, push, runTransaction } from "firebase/database";
+import { ref, get, set, update, push, runTransaction } from "firebase/database";
 
 /* ─── Constants (shared contract) ─────────────────────────────────────── */
 export const SQUAD_MAX = 25;
@@ -19,9 +25,12 @@ export const STARTING_COUNT = 11;
 export const BENCH_COUNT = 11;
 export const RESERVE_MAX = 3;
 export const MIN_REGISTERED = 22;
-export const CONTRACT_DAYS = 30;
+export const CONTRACT_DAYS = 30;               // renewal length (unchanged)
+export const SIGNING_CONTRACT_DAYS = 90;       // first contract: 3 months
+export const WAGE_DAYS = 90;                   // the season wage is billed over these days
 export const RENEWAL_FEE = 1_000_000;
-export const FIRST_SIGNING_FEE = 0;
+export const FIRST_SIGNING_FEE = 500_000;
+export const SIGNING_FEE_CATEGORY = "Contract Signing";
 export const REMINDER_DAYS = 5;
 export const ROLE_LIMITS = { captain: 1, viceCaptain: 1, keyPlayer: 3, starter: 8, rotation: Infinity };
 
@@ -187,12 +196,41 @@ function squadPath(team) {
   return `career_team_management/${team}/squad`;
 }
 
+function recurringPath(team) {
+  return `career_team_management/${team}/finance/recurring`;
+}
+
+export function wageRecordKey(playerId) {
+  return `wage_${playerId}`;
+}
+
+// The recurring wage record for a freshly signed player: season wage / 90 per day, for 90 days.
+// totalCap sits 0.001 under the season wage so rounding can never trigger a 91st debit.
+export function buildWageRecord(p, now = Date.now()) {
+  const wage = Number(p.wagePerSeason) || 0;
+  return {
+    type: "expense",
+    kind: "playerWage",
+    description: `${String(p.name || "Player").trim()} Wages`,
+    playerId: p.id,
+    dailyAmount: wage / WAGE_DAYS,
+    totalCap: wage - 0.001,
+    startTs: now,
+    startDate: new Date(now).toISOString().slice(0, 10),
+    endDate: new Date(now + WAGE_DAYS * DAY_MS).toISOString().slice(0, 10),
+    status: "active",
+    createdAt: now,
+  };
+}
+
 async function loadPlayer(team, playerId) {
   const snap = await get(ref(db, `${squadPath(team)}/${playerId}`));
   return snap.val();
 }
 
-// First signing is free and happens once. `by` is "manager" or "admin".
+// First signing: charges the signing fee, starts a 90-day contract and sets up the
+// daily wage. Happens once per player. `by` is "manager" or "admin".
+// The fee is a manual charge, so it is DECLINED if the balance can't cover it.
 export async function signContract(team, playerId, by = "manager") {
   try {
     const p = await loadPlayer(team, playerId);
@@ -200,21 +238,63 @@ export async function signContract(team, playerId, by = "manager") {
     if (p.contract?.signedAt) return { ok: false, message: "This contract is already signed." };
     if (!isComplete(p)) return { ok: false, message: "Fill in name, squad number, wage per season and value first." };
 
-    const now = Date.now();
     if (FIRST_SIGNING_FEE > 0) {
-      const charged = await chargeTeam(team, { amount: FIRST_SIGNING_FEE, category: "Player Wages", source: p.name, sentBy: by });
-      if (!charged.ok) return charged;
+      const balance = await getTeamBalance(team);
+      if (balance < FIRST_SIGNING_FEE) return { ok: false, message: INSUFFICIENT_FUNDS_MESSAGE, balance };
     }
+
+    const now = Date.now();
+    const contractRef = ref(db, `${squadPath(team)}/${playerId}/contract`);
     // Transaction so two people tapping Sign at once can't both succeed.
-    const result = await runTransaction(ref(db, `${squadPath(team)}/${playerId}/contract`), (cur) => {
+    const result = await runTransaction(contractRef, (cur) => {
       if (cur) return; // already signed, abort
-      return { signedAt: now, expiresAt: now + CONTRACT_DAYS * DAY_MS, renewals: 0, signedBy: by === "admin" ? "admin" : "manager" };
+      return {
+        signedAt: now,
+        expiresAt: now + SIGNING_CONTRACT_DAYS * DAY_MS,
+        renewals: 0,
+        signedBy: by === "admin" ? "admin" : "manager",
+        wageBilling: "daily",
+      };
     });
     if (!result.committed) return { ok: false, message: "This contract is already signed." };
+
+    // Fee + wage record in ONE write. Fixed ids, so signing can never charge or bill twice.
+    try {
+      const writes = { [`${recurringPath(team)}/${wageRecordKey(playerId)}`]: buildWageRecord(p, now) };
+      if (FIRST_SIGNING_FEE > 0) {
+        writes[`${txPath(team)}/signing_${playerId}`] = buildExpenseTx({ category: SIGNING_FEE_CATEGORY, source: p.name, amount: FIRST_SIGNING_FEE, sentBy: by });
+      }
+      await update(ref(db), writes);
+    } catch (e) {
+      try { await set(contractRef, null); } catch (undoErr) { /* leave it, the error below tells the user */ }
+      throw e;
+    }
     return { ok: true, message: "Contract signed.", contract: result.snapshot.val() };
   } catch (e) {
     console.error("signContract failed:", e);
     return { ok: false, message: "Could not sign the contract: " + e.message };
+  }
+}
+
+// Delete a player. A signed player's daily wage record is stopped too, so no more
+// wages are charged. Debits already written stay in the finance history.
+export async function deletePlayer(team, playerId) {
+  try {
+    if (!playerId) return { ok: false, message: "Player not found." };
+    const wagePath = `${recurringPath(team)}/${wageRecordKey(playerId)}`;
+    const [playerSnap, wageSnap] = await Promise.all([get(ref(db, `${squadPath(team)}/${playerId}`)), get(ref(db, wagePath))]);
+    const updates = { [`${squadPath(team)}/${playerId}`]: null };
+    const wageStatus = wageSnap.val()?.status;
+    if (wageSnap.exists() && wageStatus !== "completed" && wageStatus !== "cancelled") {
+      updates[`${wagePath}/status`] = "cancelled";
+      updates[`${wagePath}/cancelledAt`] = Date.now();
+    }
+    if (!playerSnap.exists() && Object.keys(updates).length === 1) return { ok: true, message: "Player was already removed." };
+    await update(ref(db), updates);
+    return { ok: true, message: "Player deleted." };
+  } catch (e) {
+    console.error("deletePlayer failed:", e);
+    return { ok: false, message: "Could not delete the player: " + e.message };
   }
 }
 
