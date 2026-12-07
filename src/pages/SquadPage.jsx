@@ -17,6 +17,8 @@ import SquadPlayerCard from "../components/SquadPlayerCard";
 import SquadPitch from "../components/SquadPitch";
 import PlayerContractModal from "../modals/PlayerContractModal";
 import FullSquadListModal from "../modals/FullSquadListModal";
+import AutoSignContractsModal from "../modals/AutoSignContractsModal";
+import { getUnsignedPlayers } from "../utils/contractImport";
 import { FORMATIONS, DEFAULT_FORMATION } from "../utils/formations";
 
 const STARTING_SLOTS = ["GK","RB","CB","CB","LB","CDM","CM","CM","RW","ST","LW"];
@@ -164,6 +166,7 @@ export default function SquadPage() {
   const [swapError, setSwapError] = useState("");
   const [modal, setModal] = useState(null); // { player, role, slotIndex }
   const [showFullList, setShowFullList] = useState(false);
+  const [showAutoSign, setShowAutoSign] = useState(false);
   const [formationId, setFormationId] = useState(DEFAULT_FORMATION);
 
   const team = manager?.team || adminTeam;
@@ -516,6 +519,13 @@ export default function SquadPage() {
           View Full Squad List
         </button>
 
+        <button
+          onClick={() => setShowAutoSign(true)}
+          style={{ width: "100%", padding: "32px 24px", marginBottom: "20px", background: "linear-gradient(135deg, rgba(255,255,255,0.12), rgba(255,255,255,0.04))", border: "1px solid rgba(255,255,255,0.3)", borderRadius: "20px", color: "#fff", fontFamily: "'Bebas Neue', sans-serif", fontSize: "3.2rem", letterSpacing: "3px", cursor: "pointer" }}
+        >
+          Auto Sign Contracts
+        </button>
+
         {defaultError && (
           <div style={{ padding: "16px 24px", borderRadius: "12px", marginBottom: "20px", background: defaultError.startsWith("✅") ? "rgba(0,255,136,0.1)" : "rgba(255,50,50,0.1)", border: `1px solid ${defaultError.startsWith("✅") ? "rgba(0,255,136,0.3)" : "rgba(255,50,50,0.3)"}`, color: defaultError.startsWith("✅") ? "#00ff88" : "#ff6b6b", fontSize: "1.8rem" }}>
             {defaultError}
@@ -695,6 +705,17 @@ export default function SquadPage() {
             })
             .map(p => (p.name || "").trim() || "?")}
           onClose={() => setShowFullList(false)}
+        />
+      )}
+
+      {showAutoSign && (
+        <AutoSignContractsModal
+          team={team}
+          allPlayers={players}
+          unsignedPlayers={getUnsignedPlayers(players, now)}
+          balance={balance}
+          isAdmin={isAdmin}
+          onClose={() => setShowAutoSign(false)}
         />
       )}
 
