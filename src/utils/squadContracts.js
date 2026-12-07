@@ -18,6 +18,7 @@
 // ─────────────────────────────────────────────────────────────────────────
 import { db } from "../firebase";
 import { ref, get, set, update, remove, push, runTransaction } from "firebase/database";
+import { checkWageFits } from "./budgets";
 
 /* ─── Constants (shared contract) ─────────────────────────────────────── */
 export const SQUAD_MAX = 25;
@@ -159,6 +160,21 @@ export async function getTeamBalance(team) {
   }, 0);
 }
 
+// Everything the wage-budget rule needs, read fresh from the database:
+// the club's balance and its squad (the database key is each player's identity).
+export async function getWageBudgetInfo(team) {
+  const [balance, snap] = await Promise.all([getTeamBalance(team), get(ref(db, squadPath(team)))]);
+  const players = Object.entries(snap.val() || {}).map(([key, v]) => ({ ...v, id: key }));
+  return { balance, players };
+}
+
+// Does `wage` fit in the club's remaining wage budget (30% of balance − signed wages)?
+// Returns { ok, message, remaining }. Used by signing and by the Register button.
+export async function checkWageBudgetFor(team, wage, playerId = null) {
+  const { balance, players } = await getWageBudgetInfo(team);
+  return checkWageFits(balance, players, wage, { excludePlayerId: playerId });
+}
+
 // Builds a transaction in the existing shape.
 export function buildExpenseTx({ category, source, amount, sentBy, extra = {} }) {
   const now = new Date();
@@ -238,6 +254,11 @@ export async function signContract(team, playerId, by = "manager") {
     if (!p) return { ok: false, message: "Player not found." };
     if (p.contract?.signedAt) return { ok: false, message: "This contract is already signed." };
     if (!isComplete(p)) return { ok: false, message: "Fill in name, squad number, wage per season and value first." };
+
+    // Wage budget: the player's wage must fit in what is left of 30% of the balance after the
+    // wages of every signed player. Checked before anything is charged or written.
+    const fit = await checkWageBudgetFor(team, p.wagePerSeason, playerId);
+    if (!fit.ok) return { ok: false, message: fit.message, remaining: fit.remaining };
 
     if (FIRST_SIGNING_FEE > 0) {
       const balance = await getTeamBalance(team);
