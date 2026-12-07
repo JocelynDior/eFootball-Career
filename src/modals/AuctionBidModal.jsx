@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import { db, PATHS } from "../firebase";
 import { ref, push, onValue, get, update, remove } from "firebase/database";
 import { useAdmin } from "../context/AdminContext";
+import { getTeamBalance } from "../utils/squadContracts";
+import { checkTransferFits, transferBudget } from "../utils/budgets";
 
 const GLASS = {
   background: "rgba(255,255,255,0.04)",
@@ -64,6 +66,15 @@ export default function AuctionBidModal({ player, playerId, onClose, isAdmin }) 
   });
 
   const countdown = useCountdown(deadline);
+
+  // The bidding club's transfer budget (70% of its balance), shown under the bid box and checked on submit.
+  const [balance, setBalance] = useState(null);
+  useEffect(() => {
+    if (!manager?.team) return;
+    let cancelled = false;
+    getTeamBalance(manager.team).then((b) => { if (!cancelled) setBalance(b); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [manager?.team]);
 
   const startingBidRaw = parseRaw(player.startingBid || player.value);
 
@@ -135,9 +146,14 @@ export default function AuctionBidModal({ player, playerId, onClose, isAdmin }) 
       setError(`Your bid must be greater than the starting bid of ${formatAmt(startingBidRaw)}.`);
       return;
     }
+    if (!manager.team) { setError("Your account has no club, so it cannot place bids."); return; }
     setSubmitting(true);
     setError("");
     try {
+      // The bid must fit in the transfer budget (70% of the club's balance), read fresh.
+      const fit = checkTransferFits(await getTeamBalance(manager.team), amt);
+      if (!fit.ok) { setError(fit.message); setSubmitting(false); return; }
+
       const bidData = {
         type: "auction",
         playerName: player.name,
@@ -373,6 +389,11 @@ export default function AuctionBidModal({ player, playerId, onClose, isAdmin }) 
           <div style={{ color: "rgba(255,255,255,0.3)", fontSize: "1.2rem", marginBottom: "20px" }}>
             Minimum bid: <span style={{ color: "#ffaa44", fontWeight: 700 }}>{formatAmt(startingBidRaw + 1)}</span>
           </div>
+          {balance !== null && (
+            <div style={{ color: parseRaw(bidInput) > transferBudget(balance) ? "#ff6b6b" : "rgba(255,255,255,0.3)", fontSize: "1.2rem", marginBottom: "20px", marginTop: "-12px" }}>
+              Transfer budget: <span style={{ fontWeight: 700 }}>{transferBudget(balance) < 0 ? "-" : ""}{formatAmt(Math.abs(transferBudget(balance)))}</span>
+            </div>
+          )}
           <input
             value={bidInput}
             onChange={e => { const v = e.target.value.replace(/[^0-9]/g, ""); setBidInput(v); }}
