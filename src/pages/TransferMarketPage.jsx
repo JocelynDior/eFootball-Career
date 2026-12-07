@@ -12,6 +12,8 @@ import AddPlayerModal from "../modals/AddPlayerModal";
 import BuySellModal from "../modals/BuySell";
 import AuctionBidModal from "../modals/AuctionBidModal";
 import { getClubColors } from "../utils/groq";
+import { getTeamBalance } from "../utils/squadContracts";
+import { checkTransferFits } from "../utils/budgets";
 
 // ── Tab definitions ──────────────────────────────────────────────────────────
 const MANAGER_TABS = [
@@ -76,7 +78,8 @@ function auctionOrder(a, b) {
 }
 
 // ── Settle a single auction (called by admin Close All button) ───────────────
-// Returns { status: "closed" | "skipped" | "error", paymentSkipped?: boolean }.
+// Returns { status: "closed" | "skipped" | "insufficient" | "error", paymentSkipped?: boolean }.
+// "insufficient" = the highest bidder's club cannot afford the bid, so the auction stays open.
 // Safe to call twice / from two admins at once: the auction is "claimed" with a Firebase
 // transaction on its settled flag, so only one caller can ever settle it, and every payment is
 // stamped with the auction id and checked before it is written so nobody is charged twice.
@@ -86,6 +89,26 @@ async function settleAuction(player, playerId) {
     const before = (await get(cardRef)).val();
     if (!before) return { status: "skipped" };
     const wasReopened = before.adminReset === true;
+
+    // Transfer budget: the highest bid must fit in the winning club's budget (70% of its balance).
+    // Checked BEFORE the claim, so a bid that does not fit leaves the auction open and charges nothing.
+    // A deal already paid for (a retried or reopened auction) is not checked again.
+    const preBidsData = (await get(ref(db, `${PATHS.transfers}/auction/${playerId}/bids`))).val();
+    const preWinner = preBidsData
+      ? Object.values(preBidsData).sort((a, b) => (b.bidAmountRaw || 0) - (a.bidAmountRaw || 0))[0]
+      : null;
+    if (preWinner?.fromClub && (preWinner.bidAmountRaw || 0) > 0) {
+      const buyerTxs = Object.values((await get(ref(db, `career_team_management/${preWinner.fromClub}/finance/transactions`))).val() || {});
+      const alreadyPaidByBuyer = buyerTxs.some(t =>
+        t.auctionId === playerId ||
+        (wasReopened && t.type === "expense" && t.category === "Player Purchase" && t.source === player.name && Number(t.amount) === Number(preWinner.bidAmountRaw))
+      );
+      if (!alreadyPaidByBuyer) {
+        const buyerBalance = buyerTxs.reduce((sum, t) => (t?.type === "income" ? sum + (Number(t.amount) || 0) : sum - (Number(t?.amount) || 0)), 0);
+        const fit = checkTransferFits(buyerBalance, preWinner.bidAmountRaw);
+        if (!fit.ok) return { status: "insufficient", club: preWinner.fromClub, message: fit.message };
+      }
+    }
 
     // Claim: flips settled false → true exactly once. Already settled → aborted, nothing charged.
     const claim = await runTransaction(ref(db, `${PATHS.transfers}/auction/${playerId}/settled`), (v) => (v === true ? undefined : true));
@@ -676,6 +699,13 @@ function NegotiationCard({ offer, isOwn, isAdmin, manager, windowOpen, onViewCon
         return;
       }
 
+      // Transfer budget: a buy, loan or auction deal must fit in the buyer's budget (70% of its balance),
+      // read fresh at the moment the deal settles. Nothing is charged or moved if it does not.
+      if (buyingClub && amt > 0) {
+        const fit = checkTransferFits(await getTeamBalance(buyingClub), amt);
+        if (!fit.ok) { setActionError(fit.message); setProcessing(false); return; }
+      }
+
       if (buyingClub && amt > 0) {
         await push(ref(db, `career_team_management/${buyingClub}/finance/transactions`), {
           type: "expense", category: "Player Purchase", source: offer.playerName, amount: amt, month: monthName, monthIndex, year, createdAt: Date.now(), negotiationId: offer.id,
@@ -1105,19 +1135,22 @@ export default function TransferMarketPage() {
         return;
       }
       let closed = 0, skipped = 0, failed = 0;
+      const blocked = []; // winning bids the buyer cannot afford: auction left open, nothing charged
       // One at a time (not in parallel) so payments are written in a predictable order
       for (const p of open) {
         const r = await settleAuction(p, p.id);
         if (r.status === "closed") closed++;
         else if (r.status === "error") failed++;
+        else if (r.status === "insufficient") blocked.push(`${p.name} (${r.club})`);
         else skipped++;
       }
       setCloseAllMsg(
         `✅ ${closed} auction${closed !== 1 ? "s" : ""} closed.` +
         (skipped ? ` ${skipped} already closed — skipped, not charged again.` : "") +
-        (failed ? ` ⚠️ ${failed} failed — check and retry.` : "")
+        (failed ? ` ⚠️ ${failed} failed — check and retry.` : "") +
+        (blocked.length ? ` ⚠️ Not closed, insufficient funds for the winning bid: ${blocked.join(", ")}. Cancel that bid in the auction, then close again.` : "")
       );
-      setTimeout(() => setCloseAllMsg(""), 6000);
+      setTimeout(() => setCloseAllMsg(""), blocked.length ? 15000 : 6000);
     } catch (e) {
       setCloseAllMsg("❌ Failed: " + e.message);
     }
