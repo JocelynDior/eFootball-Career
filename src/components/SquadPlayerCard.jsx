@@ -25,6 +25,30 @@ const ROLE_STYLE = {
   rotation: { color: "rgba(255,255,255,0.5)", bg: "rgba(255,255,255,0.06)" },
 };
 
+// ── Name under a shirt: the last name only, always shown in full ──────────────
+// "Jude Bellingham" -> "Bellingham", "Kevin De Bruyne" -> "De Bruyne", "Virgil van Dijk" -> "van Dijk",
+// "Vinicius Junior" -> "Vinicius", "Pedri" -> "Pedri". The full name stays in the edit popup and lists.
+const NAME_SUFFIXES = new Set(["jr", "jr.", "junior", "sr", "sr.", "ii", "iii"]);
+const NAME_PARTICLES = new Set(["de", "da", "do", "dos", "das", "di", "du", "del", "della", "des", "van", "von", "der", "den", "ten", "ter", "le", "la", "el", "al", "bin", "ibn"]);
+
+export function shortName(full) {
+  const words = String(full || "").trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return "?";
+  while (words.length > 1 && NAME_SUFFIXES.has(words[words.length - 1].toLowerCase())) words.pop();
+  let i = words.length - 1;
+  while (i > 0 && NAME_PARTICLES.has(words[i - 1].toLowerCase())) i--;
+  return words.slice(i).join(" ");
+}
+
+// Longest piece of a name that cannot be split across lines (a name wraps at spaces and after hyphens).
+function longestPiece(label) {
+  let longest = 1;
+  for (const word of label.split(/\s+/)) {
+    for (const piece of word.match(/[^-]+-?|-/g) || [word]) longest = Math.max(longest, piece.length);
+  }
+  return longest;
+}
+
 const iconBtn = {
   width: "64px", height: "64px", borderRadius: "16px", cursor: "pointer",
   background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.18)",
@@ -75,7 +99,7 @@ function ShirtCard({ player, slotLabel, now, expanded, swapActive, isSwapSource,
         onClick={() => { if (!blocked) onTap?.(null); }}
         style={{ position: "relative", width: "100%", minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center", cursor: blocked ? "not-allowed" : "pointer", opacity: blocked ? 0.35 : 1, transition: "all 0.2s" }}
       >
-        <svg viewBox="0 0 100 100" style={{ width: "100%", maxWidth: "110px", display: "block", overflow: "visible" }} aria-label={`Empty ${slotLabel} slot`}>
+        <svg viewBox="0 0 100 100" style={{ width: "var(--shirt-w, 100%)", maxWidth: "110px", display: "block", overflow: "visible" }} aria-label={`Empty ${slotLabel} slot`}>
           <path d={SHIRT_PATH} fill={swapActive && !blocked ? "rgba(255,20,147,0.18)" : "rgba(0,0,0,0.28)"} stroke={swapActive && !blocked ? "#FF1493" : "rgba(255,255,255,0.45)"} strokeWidth="2.5" strokeDasharray="6 5" strokeLinejoin="round" />
           <path d="M50 44 V76 M34 60 H66" stroke={swapActive && !blocked ? "#FF69B4" : "rgba(255,255,255,0.7)"} strokeWidth="6" strokeLinecap="round" />
         </svg>
@@ -92,6 +116,7 @@ function ShirtCard({ player, slotLabel, now, expanded, swapActive, isSwapSource,
   const isLoanedIn = player.loanStatus === "in";
   const number = Number(player.squadNumber) > 0 ? String(player.squadNumber) : "?";
   const name = (player.name || "").trim() || "?";
+  const label = shortName(name);
   const showIcons = expanded && !swapActive;
 
   return (
@@ -104,12 +129,15 @@ function ShirtCard({ player, slotLabel, now, expanded, swapActive, isSwapSource,
           transition: "transform 0.2s ease", opacity: isLoanedOut ? 0.6 : 1,
         }}
       >
-        <svg viewBox="0 0 100 100" style={{ width: "100%", maxWidth: "110px", display: "block", overflow: "visible", filter: isSwapSource ? "drop-shadow(0 0 8px #FF1493)" : "drop-shadow(0 2px 3px rgba(0,0,0,0.5))" }} aria-label={`${name}, number ${number}`}>
+        <svg viewBox="0 0 100 100" style={{ width: "var(--shirt-w, 100%)", maxWidth: "110px", display: "block", overflow: "visible", filter: isSwapSource ? "drop-shadow(0 0 8px #FF1493)" : "drop-shadow(0 2px 3px rgba(0,0,0,0.5))" }} aria-label={`${name}, number ${number}`}>
           <path d={SHIRT_PATH} fill="#d6126f" stroke={isSwapSource ? "#FF69B4" : st.color} strokeWidth={isSwapSource ? 4 : 3} strokeLinejoin="round" />
           <text x="50" y="68" textAnchor="middle" fontSize="36" fontWeight="800" fill="#fff" fontFamily="'Bebas Neue', 'Inter', sans-serif">{number}</text>
         </svg>
-        <div style={{ color: "#fff", fontWeight: 700, fontSize: "1.4rem", marginTop: "4px", maxWidth: "100%", textAlign: "center", textShadow: "0 1px 3px rgba(0,0,0,0.9)", overflow: "hidden", textOverflow: expanded ? "clip" : "ellipsis", whiteSpace: expanded ? "normal" : "nowrap", wordBreak: "break-word", lineHeight: 1.15 }}>
-          {name}
+        {/* Last name only, shown in full: wraps at spaces and after hyphens, and shrinks to fit its cell. */}
+        <div style={{ width: "100%", marginTop: "4px", containerType: "inline-size" }} title={name}>
+          <div style={{ color: "#fff", fontWeight: 700, textAlign: "center", lineHeight: 1.15, textShadow: "0 1px 3px rgba(0,0,0,0.9)", fontSize: `max(9px, min(var(--name-fs, min(1.4rem, 15cqw)), calc(88cqw / ${(longestPiece(label) * 0.62).toFixed(2)})))` }}>
+            {label}
+          </div>
         </div>
         {isLoanedOut && <div style={{ color: "#ffaa44", fontWeight: 700, fontSize: "1.1rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)" }}>On loan</div>}
         {isLoanedIn && <div style={{ color: "#ffaa44", fontWeight: 700, fontSize: "1.1rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)" }}>Loan in</div>}
