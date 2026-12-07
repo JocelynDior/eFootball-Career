@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { db, PATHS } from "../firebase";
 import { ref, push } from "firebase/database";
 import { useAdmin } from "../context/AdminContext";
+import { getTeamBalance } from "../utils/squadContracts";
+import { checkTransferFits, transferBudget } from "../utils/budgets";
 
 const inputStyle = {
   width: "100%", padding: "12px 16px",
@@ -28,12 +30,25 @@ export default function RequestLoanModal({ player, playerTab, playerId, onClose 
   const [done, setDone] = useState(false);
   const [error, setError] = useState("");
 
+  // Transfer budget (70% of the club's balance), shown under the amount and checked on submit.
+  const [balance, setBalance] = useState(null);
+  useEffect(() => {
+    if (!manager?.team) return;
+    let cancelled = false;
+    getTeamBalance(manager.team).then((b) => { if (!cancelled) setBalance(b); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [manager?.team]);
+
   async function handleSubmit() {
     if (!manager) { setError("You must be logged in as a manager."); return; }
-    if (!loanAmount) { setError("Please enter a loan amount."); return; }
+    if (!loanAmount || Number(loanAmount) <= 0) { setError("Please enter a loan amount."); return; }
+    if (!manager.team) { setError("Your account has no club, so it cannot request loans."); return; }
     setSubmitting(true);
     setError("");
     try {
+      // The loan fee must fit in the transfer budget (70% of the club's balance), read fresh.
+      const fit = checkTransferFits(await getTeamBalance(manager.team), Number(loanAmount));
+      if (!fit.ok) { setError(fit.message); setSubmitting(false); return; }
       const offerData = {
         type: "loan",
         playerName: player.name,
@@ -81,6 +96,11 @@ export default function RequestLoanModal({ player, playerTab, playerId, onClose 
         placeholder="Enter loan fee amount..."
         style={inputStyle} type="number"
       />
+      {balance !== null && (
+        <div style={{ color: Number(loanAmount) > transferBudget(balance) ? "#ff6b6b" : "rgba(255,255,255,0.45)", fontSize: "0.8rem", marginTop: "6px" }}>
+          Transfer budget: {transferBudget(balance) < 0 ? "-" : ""}€{Math.abs(Math.floor(transferBudget(balance))).toLocaleString("en-US")}
+        </div>
+      )}
 
       <label style={labelStyle}>Loan Term</label>
       <select value={loanTerm} onChange={e => setLoanTerm(e.target.value)} style={{ ...inputStyle, cursor: "pointer" }}>
