@@ -1875,7 +1875,8 @@ export default function TeamManagementPage() {
   const [balance, setBalance] = useState(0);
   const [teamIcon, setTeamIcon] = useState(null);
   const [teamIcons, setTeamIcons] = useState({});
-  const [adminTeam, setAdminTeam] = useState(null);
+  // undefined = admin has not picked a team yet, null = admin went back to the team list
+  const [adminTeam, setAdminTeam] = useState(undefined);
   const [adminMenuOpen, setAdminMenuOpen] = useState(false);
   const [showStadiumModal, setShowStadiumModal] = useState(false);
   const [showSquadModal, setShowSquadModal] = useState(false);
@@ -1884,7 +1885,11 @@ export default function TeamManagementPage() {
   const [allTeams, setAllTeams] = useState([]);
   const recurringProcessed = useRef(false);
 
-  const team = manager?.team || adminTeam;
+  // In admin mode the admin's pick decides the team. Before anything is picked, an admin who also has a
+  // manager account starts on their own club. (Using manager.team first made the dropdown do nothing.)
+  const team = isAdmin
+    ? (adminTeam === undefined ? (manager?.team || null) : adminTeam)
+    : (manager?.team || null);
 
   // ── Process recurring transactions on load ──────────────────────────
   useEffect(() => {
@@ -2052,7 +2057,7 @@ export default function TeamManagementPage() {
           <h1 style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "3.6rem", letterSpacing: "5px", color: "#fff", margin: "0 0 6px" }}>
             {team || "No Club Assigned"}
           </h1>
-          {isAdmin && adminTeam && (
+          {isAdmin && team && (
             <div style={{ color: "#ffaa44", fontSize: "1.2rem", marginBottom: "8px", fontWeight: 700 }}>👁️ Admin View</div>
           )}
         </div>
