@@ -8,6 +8,7 @@ import {
   activePlayers, expiredPlayers, squadCounts, squadTotals, swapPlayers, movePlayerToSlot,
 } from "../utils/squadContracts";
 import { getSquadFinesSettings, FINE_AMOUNT } from "../utils/squadFines";
+import { budgetSummary } from "../utils/budgets";
 import Navbar from "../components/Navbar";
 import BackgroundVideo from "../components/BackgroundVideo";
 import TabBar from "../components/TabBar";
@@ -36,11 +37,16 @@ const GLASS = {
 };
 
 const money = (n) => `€${Number(n || 0).toLocaleString("en-US")}`;
+// Like money, but a negative amount reads -€1,000 (a club over its wage budget).
+const signedMoney = (n) => {
+  const v = Math.round(Number(n) || 0);
+  return v < 0 ? `-€${Math.abs(v).toLocaleString("en-US")}` : `€${v.toLocaleString("en-US")}`;
+};
 
 // ── Section card with a title and a count chip ───────────────────────────────
-function SectionCard({ title, chip, chipOk, action, children }) {
+function SectionCard({ title, chip, chipOk, action, style, children }) {
   return (
-    <div style={{ ...GLASS, borderRadius: "20px", padding: "28px", marginBottom: "20px" }}>
+    <div style={{ ...GLASS, borderRadius: "20px", padding: "28px", marginBottom: "20px", ...style }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "18px", gap: "12px", flexWrap: "wrap" }}>
         <div style={{ color: "#fff", fontFamily: "'Bebas Neue', sans-serif", fontSize: "3.6rem", letterSpacing: "3px" }}>{title}</div>
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
@@ -150,6 +156,7 @@ export default function SquadPage() {
   const [allManagers, setAllManagers] = useState([]);
   const [fineStatus, setFineStatus] = useState(null); // { enabled, daysFined }
   const [now, setNow] = useState(Date.now());
+  const [balance, setBalance] = useState(0);
 
   // Card interaction
   const [expandedId, setExpandedId] = useState(null);
@@ -186,6 +193,21 @@ export default function SquadPage() {
     }, () => setPlayersLoaded(true));
     return () => unsub();
   }, [teamPath]);
+
+  // Club balance = income − expense, live. Not clamped: a club can be in the red.
+  useEffect(() => {
+    if (!team) return;
+    setBalance(0);
+    const unsub = onValue(ref(db, `career_team_management/${team}/finance/transactions`), snap => {
+      const data = snap.val();
+      if (!data) { setBalance(0); return; }
+      setBalance(Object.values(data).reduce((sum, tx) => {
+        const amt = Number(tx?.amount) || 0;
+        return tx?.type === "income" ? sum + amt : sum - amt;
+      }, 0));
+    }, () => setBalance(0));
+    return () => unsub();
+  }, [team]);
 
   // The formation the manager picked for this team (saved per team).
   useEffect(() => {
@@ -226,6 +248,7 @@ export default function SquadPage() {
   const expiredList = expiredPlayers(players, now).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
   const counts = squadCounts(players, now);
   const totals = squadTotals(players, now);
+  const budgets = budgetSummary(balance, players, now);
   const currentManager = allManagers.find(m => m.team === team);
 
   // Players that count towards the squad but are not drawn in any slot: no section, a slot that is
@@ -471,10 +494,17 @@ export default function SquadPage() {
           {[
             { label: "Total Wages", value: money(totals.wagesPerSeason) },
             { label: "Squad Value", value: money(totals.value) },
-          ].map(({ label, value }) => (
+            {
+              label: "Wage Budget",
+              value: signedMoney(budgets.remainingWageBudget),
+              color: budgets.remainingWageBudget < 0 ? "#ff4d4d" : "#fff",
+              note: `${signedMoney(budgets.wageBudget)} budget − ${money(budgets.signedWages)} signed wages`,
+            },
+          ].map(({ label, value, color, note }) => (
             <div key={label} style={{ ...GLASS, borderRadius: "20px", padding: "28px 20px", textAlign: "center", minWidth: 0 }}>
               <div style={{ color: "rgba(255,255,255,0.5)", fontSize: "1.6rem", textTransform: "uppercase", letterSpacing: "1px", fontWeight: 700, marginBottom: "10px" }}>{label}</div>
-              <div style={{ color: "#fff", fontWeight: 800, fontSize: "clamp(2.4rem, 6vw, 4rem)", overflowWrap: "anywhere", lineHeight: 1.1 }}>{value}</div>
+              <div style={{ color: color || "#fff", fontWeight: 800, fontSize: "clamp(2.4rem, 6vw, 4rem)", overflowWrap: "anywhere", lineHeight: 1.1 }}>{value}</div>
+              {note && <div style={{ color: "rgba(255,255,255,0.4)", fontSize: "1.3rem", marginTop: "10px", overflowWrap: "anywhere" }}>{note}</div>}
             </div>
           ))}
         </div>
@@ -578,6 +608,9 @@ export default function SquadPage() {
               title="Reserves"
               chip={`${counts.reserve} / ${RESERVE_MAX}`}
               chipOk={counts.reserve > 0 && counts.reserve <= RESERVE_MAX}
+              // Extra room under the shirts for the popped-up Swap / Edit circles, and a higher layer so
+              // they sit in front of the Expired Contracts block below instead of being painted over.
+              style={{ position: "relative", zIndex: 5, paddingBottom: "110px" }}
             >
               {counts.reserve > RESERVE_MAX && (
                 <div style={{ color: "#ffcc33", fontSize: "1.6rem", marginBottom: "14px", padding: "12px 16px", background: "rgba(255,204,51,0.08)", border: "1px solid rgba(255,204,51,0.3)", borderRadius: "10px" }}>
