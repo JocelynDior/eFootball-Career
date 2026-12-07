@@ -1,12 +1,13 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import ReactDOM from "react-dom";
 import { db } from "../firebase";
-import { ref, update } from "firebase/database";
+import { ref, update, onValue } from "firebase/database";
 import {
   SQUAD_ROLES, SQUAD_MAX, CONTRACT_DAYS, RENEWAL_FEE, FIRST_SIGNING_FEE, SIGNING_CONTRACT_DAYS, EXPIRED_MESSAGE,
   isComplete, isExpired, isRegistered, daysLeft, getStatus, STATUS_LABELS, squadRoleLabel,
-  squadCounts, checkRoleLimit, checkSquadNumber, signContract, renewContract, deletePlayer,
+  squadCounts, checkRoleLimit, checkSquadNumber, signContract, renewContract, deletePlayer, checkWageBudgetFor,
 } from "../utils/squadContracts";
+import { checkWageFits } from "../utils/budgets";
 
 const POSITIONS = ["GK","LB","CB","RB","LWB","RWB","CDM","CM","CAM","LM","RM","LW","RW","CF","ST"];
 
@@ -87,6 +88,20 @@ export default function PlayerContractModal({ team, player = null, role = "reser
   const [error, setError] = useState("");
 
   const selfId = existing?.id || savedId;
+
+  // Club balance, live, so the remaining wage budget on screen stays current.
+  const [balance, setBalance] = useState(null);
+  useEffect(() => {
+    if (!team) return;
+    const unsub = onValue(ref(db, `career_team_management/${team}/finance/transactions`), (snap) => {
+      const data = snap.val();
+      setBalance(data ? Object.values(data).reduce((sum, tx) => {
+        const amt = Number(tx?.amount) || 0;
+        return tx?.type === "income" ? sum + amt : sum - amt;
+      }, 0) : 0);
+    }, () => setBalance(0));
+    return () => unsub();
+  }, [team]);
   const set = (k, v) => { setForm((f) => ({ ...f, [k]: v })); setError(""); };
 
   const parsed = {
@@ -97,6 +112,8 @@ export default function PlayerContractModal({ team, player = null, role = "reser
   };
   // Register needs name, squad number, wage, value AND a squad role.
   const formComplete = isComplete(parsed) && !!form.squadRole;
+  // Wage budget = 30% of balance − wages of every signed player. Null until the balance has loaded.
+  const wageFit = balance === null ? null : checkWageFits(balance, allPlayers, parsed.wagePerSeason, { excludePlayerId: selfId, now });
   // What the review screen shows
   const current = { ...(existing || {}), ...parsed, position: form.position, squadRole: form.squadRole };
   const status = getStatus(existing && signed ? existing : { ...current, contract: existing?.contract }, now);
@@ -143,6 +160,9 @@ export default function PlayerContractModal({ team, player = null, role = "reser
   async function handleRegister() {
     setBusy(true); setError("");
     try {
+      // Same rule as signing, read fresh from the database. Nothing is saved if the wage does not fit.
+      const fit = await checkWageBudgetFor(team, parsed.wagePerSeason, selfId);
+      if (!fit.ok) { setError(fit.message); setBusy(false); return; }
       const res = await persist();
       if (!res.ok) setError(res.message); else setView("notice");
     } catch (e) { setError("Save failed: " + e.message); }
@@ -239,6 +259,11 @@ export default function PlayerContractModal({ team, player = null, role = "reser
                 <label style={labelStyle}>Wage per season (€) *</label>
                 <input value={form.wagePerSeason} inputMode="numeric" onChange={(e) => set("wagePerSeason", digits(e.target.value, 12))} placeholder="e.g. 5000000" style={inputStyle} />
                 {parsed.wagePerSeason > 0 && <div style={{ color: "rgba(255,255,255,0.45)", fontSize: fs(1.4), marginTop: "6px" }}>{money(parsed.wagePerSeason)} per season</div>}
+                {wageFit && (
+                  <div style={{ color: wageFit.remaining < 0 || (parsed.wagePerSeason > 0 && !wageFit.ok) ? "#ff6b6b" : "rgba(255,255,255,0.45)", fontSize: fs(1.4), marginTop: "6px", overflowWrap: "anywhere" }}>
+                    Remaining wage budget: {wageFit.remaining < 0 ? "-" : ""}{money(Math.abs(Math.floor(wageFit.remaining)))}
+                  </div>
+                )}
               </div>
               <div>
                 <label style={labelStyle}>Player value (€) *</label>
@@ -266,6 +291,11 @@ export default function PlayerContractModal({ team, player = null, role = "reser
           <div style={{ marginBottom: "20px" }}>
             <div style={{ background: "rgba(255,20,147,0.08)", border: "1px solid rgba(255,20,147,0.35)", borderRadius: "16px", padding: "28px", color: "#fff", fontSize: fs(2), lineHeight: 1.5, marginBottom: "16px", overflowWrap: "anywhere" }}>
               Signing {parsed.name} on a {SIGNING_MONTHS} months contract, signing fee is {moneyShort(FIRST_SIGNING_FEE)}
+              {wageFit && (
+                <div style={{ color: "rgba(255,255,255,0.65)", fontSize: fs(1.5), marginTop: "12px" }}>
+                  Remaining wage budget: {wageFit.remaining < 0 ? "-" : ""}{money(Math.abs(Math.floor(wageFit.remaining)))}
+                </div>
+              )}
             </div>
             <div style={{ background: "rgba(255,204,51,0.08)", border: "1px solid rgba(255,204,51,0.35)", borderRadius: "16px", padding: "24px 28px", color: "#ffcc33", fontSize: fs(1.7), lineHeight: 1.5 }}>
               The wage and value you entered must be fair compared with real-life estimates. If they are not, {playerLabel} may ask to leave the club.
