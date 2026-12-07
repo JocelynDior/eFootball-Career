@@ -13,12 +13,15 @@
 //   { kind: "playerWage", description: "[Name] Wages", dailyAmount: wage / 90, totalCap, ... }
 // which Team Management turns into one "Player Wages" debit per day.
 //
+// Signing many players at once (Auto Sign Contracts) is signContractsBulk: all or nothing,
+// one single write, the wage budget measured AFTER the signing fees come off the balance.
+//
 // Everything derived (complete / registered / expired / days left / totals) is
 // CALCULATED from those fields and never stored.
 // ─────────────────────────────────────────────────────────────────────────
 import { db } from "../firebase";
 import { ref, get, set, update, remove, push, runTransaction } from "firebase/database";
-import { checkWageFits } from "./budgets";
+import { checkWageFits, remainingWageBudget } from "./budgets";
 
 /* ─── Constants (shared contract) ─────────────────────────────────────── */
 export const SQUAD_MAX = 25;
@@ -44,6 +47,7 @@ export const SQUAD_ROLES = [
 ];
 
 export const INSUFFICIENT_FUNDS_MESSAGE = "Declined Due To Insufficient Funds";
+export const INSUFFICIENT_WAGE_BUDGET_MESSAGE = "Insufficient Wage Budget, Sell/Release Some Players";
 export const REGISTER_NOTICE =
   "Please note that if a club offers this player a bigger wage, better squad number and better squad role they are likely not to renew the contract with your club.";
 export const EXPIRED_MESSAGE = "This player's contract has expired and has left the club as a free agent.";
@@ -169,10 +173,12 @@ export async function getWageBudgetInfo(team) {
 }
 
 // Does `wage` fit in the club's remaining wage budget (30% of balance − signed wages)?
-// Returns { ok, message, remaining }. Used by signing and by the Register button.
-export async function checkWageBudgetFor(team, wage, playerId = null) {
+// The budget is measured AFTER the signing fee comes off the balance (feeToCharge), because
+// the fee lowers the balance and so the wage budget. Returns { ok, message, remaining }.
+// Used by signing and by the Register button.
+export async function checkWageBudgetFor(team, wage, playerId = null, { feeToCharge = FIRST_SIGNING_FEE } = {}) {
   const { balance, players } = await getWageBudgetInfo(team);
-  return checkWageFits(balance, players, wage, { excludePlayerId: playerId });
+  return checkWageFits(balance - feeToCharge, players, wage, { excludePlayerId: playerId });
 }
 
 // Builds a transaction in the existing shape.
@@ -239,6 +245,18 @@ export function buildWageRecord(p, now = Date.now()) {
   };
 }
 
+// The contract object of a first signing (same for single and bulk signing).
+function buildNewContract(team, by, now) {
+  return {
+    signedAt: now,
+    expiresAt: now + SIGNING_CONTRACT_DAYS * DAY_MS,
+    renewals: 0,
+    signedBy: by === "admin" ? "admin" : "manager",
+    wageBilling: "daily",
+    wageTeam: team, // the club whose daily wage record pays this contract
+  };
+}
+
 async function loadPlayer(team, playerId) {
   const snap = await get(ref(db, `${squadPath(team)}/${playerId}`));
   const v = snap.val();
@@ -255,29 +273,24 @@ export async function signContract(team, playerId, by = "manager") {
     if (p.contract?.signedAt) return { ok: false, message: "This contract is already signed." };
     if (!isComplete(p)) return { ok: false, message: "Fill in name, squad number, wage per season and value first." };
 
-    // Wage budget: the player's wage must fit in what is left of 30% of the balance after the
-    // wages of every signed player. Checked before anything is charged or written.
-    const fit = await checkWageBudgetFor(team, p.wagePerSeason, playerId);
-    if (!fit.ok) return { ok: false, message: fit.message, remaining: fit.remaining };
-
+    // 1) The fee: DECLINED if the balance can't cover it.
     if (FIRST_SIGNING_FEE > 0) {
       const balance = await getTeamBalance(team);
       if (balance < FIRST_SIGNING_FEE) return { ok: false, message: INSUFFICIENT_FUNDS_MESSAGE, balance };
     }
+
+    // 2) Wage budget, measured after the fee comes off the balance: the player's wage must fit in
+    // what is left of 30% of that balance after the wages of every signed player.
+    // Checked before anything is charged or written.
+    const fit = await checkWageBudgetFor(team, p.wagePerSeason, playerId);
+    if (!fit.ok) return { ok: false, message: fit.message, remaining: fit.remaining };
 
     const now = Date.now();
     const contractRef = ref(db, `${squadPath(team)}/${playerId}/contract`);
     // Transaction so two people tapping Sign at once can't both succeed.
     const result = await runTransaction(contractRef, (cur) => {
       if (cur) return; // already signed, abort
-      return {
-        signedAt: now,
-        expiresAt: now + SIGNING_CONTRACT_DAYS * DAY_MS,
-        renewals: 0,
-        signedBy: by === "admin" ? "admin" : "manager",
-        wageBilling: "daily",
-        wageTeam: team, // the club whose daily wage record pays this contract
-      };
+      return buildNewContract(team, by, now);
     });
     if (!result.committed) return { ok: false, message: "This contract is already signed." };
 
@@ -296,6 +309,89 @@ export async function signContract(team, playerId, by = "manager") {
   } catch (e) {
     console.error("signContract failed:", e);
     return { ok: false, message: "Could not sign the contract: " + e.message };
+  }
+}
+
+// Sign MANY players at once (Auto Sign Contracts). ALL OR NOTHING.
+//   entries: [{ playerId, wagePerSeason, value, squadNumber, squadRole }]
+// The checks run in this order and the first one that fails stops everything:
+//   1. rows     every row is readable (player exists, not signed, wage, value, unique number 1-99)
+//   2. fees     500k per player against the balance        -> "Declined Due To Insufficient Funds"
+//   3. wages    the new wages against the wage budget, measured AFTER the fees come off the balance
+//                                                           -> INSUFFICIENT_WAGE_BUDGET_MESSAGE
+// If all pass, ONE single multi-path write signs everyone (contract, wage record, fee, details),
+// so it can never end up half-signed. If any check fails, nothing is written.
+// Returns { ok, count, fees } or { ok:false, check, message, ... }.
+export async function signContractsBulk(team, entries, by = "manager") {
+  try {
+    const list = Array.isArray(entries) ? entries : [];
+    if (list.length === 0) return { ok: false, check: "rows", message: "There are no players to sign.", problems: [] };
+
+    // Everything is read fresh, right before the write.
+    const { balance, players } = await getWageBudgetInfo(team);
+    const now = Date.now();
+    const byId = new Map(players.map((p) => [p.id, p]));
+    const entryIds = new Set(list.map((e) => e?.playerId));
+
+    // 1) Rows
+    const problems = [];
+    const seenIds = new Set();
+    const usedNumbers = new Set(
+      activePlayers(players, now).filter((p) => !entryIds.has(p.id)).map((p) => Number(p.squadNumber)).filter((n) => n > 0)
+    );
+    list.forEach((e) => {
+      const p = byId.get(e?.playerId);
+      const name = p?.name || e?.name || "Unknown player";
+      const bad = (reason) => problems.push({ playerId: e?.playerId || null, name, reason });
+      if (!e?.playerId || !p) return bad("Player not found in the squad.");
+      if (seenIds.has(e.playerId)) return bad("This player is listed twice.");
+      seenIds.add(e.playerId);
+      if (p.contract?.signedAt) return bad("This contract is already signed.");
+      if (p.loanStatus === "out") return bad("This player is on loan.");
+      if (!String(p.name || "").trim()) return bad("The player has no name.");
+      if (!(Number(e.wagePerSeason) > 0)) return bad("The wage is missing or not a number.");
+      if (!(Number(e.value) > 0)) return bad("The value is missing or not a number.");
+      const n = Number(e.squadNumber);
+      if (!Number.isInteger(n) || n < 1 || n > 99) return bad("Squad number must be between 1 and 99.");
+      if (usedNumbers.has(n)) return bad(`Squad number ${n} is already used.`);
+      usedNumbers.add(n);
+      if (e.squadRole !== undefined && !SQUAD_ROLES.some((r) => r.id === e.squadRole)) return bad("Unknown squad role.");
+    });
+    if (problems.length) {
+      return { ok: false, check: "rows", message: `${problems.length} row${problems.length === 1 ? "" : "s"} could not be read. Nothing was signed.`, problems };
+    }
+
+    // 2) Fees against the balance
+    const fees = list.length * FIRST_SIGNING_FEE;
+    if (balance < fees) return { ok: false, check: "fees", message: INSUFFICIENT_FUNDS_MESSAGE, balance, fees };
+
+    // 3) Wages against the wage budget, measured after the fees
+    const others = players.filter((p) => !entryIds.has(p.id));
+    const remaining = remainingWageBudget(balance - fees, others, now);
+    const needed = list.reduce((sum, e) => sum + Number(e.wagePerSeason), 0);
+    if (needed > remaining) return { ok: false, check: "wages", message: INSUFFICIENT_WAGE_BUDGET_MESSAGE, remaining, needed, balance, fees };
+
+    // One single write signs everyone.
+    const writes = {};
+    list.forEach((e) => {
+      const p = byId.get(e.playerId);
+      const base = `${squadPath(team)}/${e.playerId}`;
+      const wage = Number(e.wagePerSeason);
+      writes[`${base}/wagePerSeason`] = wage;
+      writes[`${base}/value`] = Number(e.value);
+      writes[`${base}/squadNumber`] = Number(e.squadNumber);
+      writes[`${base}/squadRole`] = e.squadRole || p.squadRole || "rotation";
+      writes[`${base}/contract`] = buildNewContract(team, by, now);
+      writes[`${recurringPath(team)}/${wageRecordKey(e.playerId)}`] = buildWageRecord({ id: e.playerId, name: p.name, wagePerSeason: wage }, now);
+      if (FIRST_SIGNING_FEE > 0) {
+        writes[`${txPath(team)}/signing_${e.playerId}`] = buildExpenseTx({ category: SIGNING_FEE_CATEGORY, source: p.name, amount: FIRST_SIGNING_FEE, sentBy: by });
+      }
+    });
+    await update(ref(db), writes);
+    return { ok: true, count: list.length, fees, message: `Signed ${list.length} player${list.length === 1 ? "" : "s"}.` };
+  } catch (e) {
+    console.error("signContractsBulk failed:", e);
+    return { ok: false, check: "write", message: "Could not sign the contracts: " + e.message };
   }
 }
 
