@@ -55,6 +55,16 @@ export const FORMATIONS = [
   build("3-4-2-1", [BACK3, ["RWB", "CM", "CM", "LWB"], ["CAM", "CAM"], ["ST"]]),
   build("5-3-2", [BACK5, ["CM", "CM", "CM"], ["ST", "ST"]]),
   build("5-4-1", [BACK5, ["RM", "CM", "CM", "LM"], ["ST"]]),
+  build("3-1-4-2", [BACK3, ["CDM"], ["RM", "CM", "CM", "LM"], ["ST", "ST"]]),
+  build("3-2-4-1", [BACK3, ["CDM", "CDM"], ["RM", "CAM", "CAM", "LM"], ["ST"]]),
+  build("3-5-1-1", [BACK3, ["RWB", "CM", "CM", "CM", "LWB"], ["CAM"], ["ST"]]),
+  build("3-3-4", [BACK3, ["CM", "CM", "CM"], ["RW", "ST", "ST", "LW"]]),
+  build("4-1-3-2", [BACK4, ["CDM"], ["RM", "CM", "LM"], ["ST", "ST"]]),
+  build("4-1-2-1-2", [BACK4, ["CDM"], ["CM", "CM"], ["CAM"], ["ST", "ST"]]),
+  build("4-2-1-3", [BACK4, ["CDM", "CDM"], ["CAM"], ["RW", "ST", "LW"]]),
+  build("5-2-3", [BACK5, ["CM", "CM"], ["RW", "ST", "LW"]]),
+  build("5-2-1-2", [BACK5, ["CM", "CM"], ["CAM"], ["ST", "ST"]]),
+  build("5-3-1-1", [BACK5, ["CM", "CM", "CM"], ["CAM"], ["ST"]]),
 ];
 
 export const DEFAULT_FORMATION = "4-1-2-3";
