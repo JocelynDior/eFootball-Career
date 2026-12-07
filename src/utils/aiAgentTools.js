@@ -8,6 +8,8 @@ import { db, PATHS, ref, get, set, push, update, remove } from "../firebase";
 import { recalculateTable } from "./tableLogic";
 import { getSASTToday } from "./sastTime";
 import { getAllSquadStatuses, getSquadFinesSettings, setSquadFinesEnabled, describeMissing, checkSquadCompleteness, FINE_AMOUNT } from "./squadFines";
+import { getTeamBalance } from "./squadContracts";
+import { checkTransferFits } from "./budgets";
 
 // ── League name <-> internal key map (matches the keys used across pages) ──
 export const LEAGUE_MAP = {
@@ -102,6 +104,28 @@ async function getAllManagedTeamNames() {
   const snap = await get(ref(db, PATHS.accounts));
   const data = snap.val() || {};
   return [...new Set(Object.values(data).filter(a => a.team).map(a => a.team))];
+}
+
+// ── Transfer budget guard ──────────────────────────────────────────────────
+// The AI agent must not be a way around the transfer budget (70% of a club's balance). A transfer is
+// paid by an EXPENSE in one of these categories ("Player Purchase", "Player Loan In", a swap's cash
+// "Player Swap Cash", "Transfer Fee"), so adding or raising one is checked like any other deal.
+function isTransferSpendCategory(category) {
+  return /purchase|loanin|swapcash|^transfer/.test(norm(category));
+}
+
+// Returns an error string when an expense of `amount` does not fit `team`'s transfer budget, else null.
+// `replacing` is a transaction being edited: its current effect is taken back out of the balance first,
+// so changing a deal is judged as the deal it becomes and not counted twice.
+async function transferSpendError(team, amount, replacing = null) {
+  let balance = await getTeamBalance(team);
+  if (replacing) {
+    const old = Number(replacing.amount) || 0;
+    balance += replacing.type === "income" ? -old : old;
+  }
+  const fit = checkTransferFits(balance, amount);
+  if (fit.ok) return null;
+  return `${fit.message}. ${team}'s transfer budget is ${fmtMoney(fit.budget)} (70% of its balance) and this deal is ${fmtMoney(amount)}. Tell the user it cannot be done.`;
 }
 
 function fmtMoney(n) {
@@ -638,9 +662,23 @@ const WRITE_TOOLS = {
       if (args.newSource) changes.source = args.newSource;
       if (Object.keys(changes).length === 0) return { ok: false, error: "No changes given — ask the user what to change." };
       const resolvedArgs = { team: resolved, txId: t.id, changes };
+      // A transfer expense that gets bigger, or an expense moved INTO a transfer category, is a bigger
+      // deal than before: it must fit the transfer budget (judged as if the old amount were not spent).
+      const finalAmount = changes.amount != null ? changes.amount : Number(t.amount) || 0;
+      const becomesTransfer = t.type === "expense" && isTransferSpendCategory(changes.category || t.category)
+        && (finalAmount > (Number(t.amount) || 0) || (!!changes.category && !isTransferSpendCategory(t.category)));
+      if (becomesTransfer) {
+        resolvedArgs.transferCheck = { amount: finalAmount, replacing: { type: t.type, amount: Number(t.amount) || 0 } };
+        const err = await transferSpendError(resolved, finalAmount, resolvedArgs.transferCheck.replacing);
+        if (err) return { ok: false, error: err };
+      }
       return { ok: true, resolvedArgs, summary: `Edit transaction for ${resolved} (${t.category}, ${fmtMoney(t.amount)}): set ${Object.entries(changes).map(([k, v]) => `${k}=${v}`).join(", ")}.` };
     },
     execute: async (r) => {
+      if (r.transferCheck) {
+        const err = await transferSpendError(r.team, r.transferCheck.amount, r.transferCheck.replacing);
+        if (err) return err;
+      }
       await update(ref(db, `career_team_management/${r.team}/finance/transactions/${r.txId}`), r.changes);
       return "Transaction updated.";
     },
@@ -933,12 +971,21 @@ const WRITE_TOOLS = {
       const resolved = resolveTeamName(args.team, teams) || args.team;
       if (!args.amount || Number(args.amount) <= 0) return { ok: false, error: "Amount must be a positive number — ask the user for it." };
       const resolvedArgs = { team: resolved, type: args.type, category: args.category, amount: Number(args.amount), source: args.source || null };
+      if (args.type === "expense" && isTransferSpendCategory(args.category)) {
+        const err = await transferSpendError(resolved, resolvedArgs.amount);
+        if (err) return { ok: false, error: err };
+      }
       return {
         ok: true, resolvedArgs,
         summary: `Add ${args.type} transaction for ${resolved}: ${fmtMoney(args.amount)} — ${args.category}${args.source ? ` (${args.source})` : ""}.`,
       };
     },
     execute: async (r) => {
+      // Checked again now: the balance may have changed since the preview.
+      if (r.type === "expense" && isTransferSpendCategory(r.category)) {
+        const err = await transferSpendError(r.team, r.amount);
+        if (err) return err;
+      }
       const now = new Date();
       const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
       await push(ref(db, `career_team_management/${r.team}/finance/transactions`), {
