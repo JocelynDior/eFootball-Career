@@ -1850,7 +1850,7 @@ function TransactionEditPopup({ tx, team, isAdmin, onClose }) {
 
 // ─── MAIN PAGE ─────────────────────────────────────────────────────────────
 // ─── BUDGET BLOCK (same look as the manager profile stat blocks) ──────────
-function BudgetBlock({ icon, label, value, valueColor, valueShadow }) {
+function BudgetBlock({ label, value, valueColor, valueShadow }) {
   return (
     <div style={{
       ...GLASS,
@@ -1861,7 +1861,6 @@ function BudgetBlock({ icon, label, value, valueColor, valueShadow }) {
       justifyContent: "center", textAlign: "center",
       gap: "10px",
     }}>
-      <div style={{ fontSize: "clamp(2.4rem, 5vw, 3.6rem)" }}>{icon}</div>
       <div style={{ color: "rgba(255,255,255,0.45)", fontSize: "clamp(1.2rem, 3vw, 2.1rem)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "1px" }}>{label}</div>
       <div style={{ color: valueColor || "#fff", textShadow: valueShadow || "none", fontWeight: 700, fontSize: "clamp(1.5rem, 3.6vw, 3rem)", lineHeight: 1.1, maxWidth: "100%", overflowWrap: "anywhere" }}>{value}</div>
     </div>
@@ -2062,17 +2061,18 @@ export default function TeamManagementPage() {
           )}
         </div>
 
-        {/* ── BUDGET BLOCKS: Wage Budget | Total Balance | Transfer Budget ── */}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "12px", marginBottom: "36px" }}>
-          <BudgetBlock icon="💼" label="Wage Budget" value={formatBalance(balance * 0.3)} />
+        {/* ── BUDGET BLOCKS (2x2): Total Balance | Transfer Budget / Wage Budget | Debt ── */}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "12px", marginBottom: "36px" }}>
           <BudgetBlock
-            icon="💰"
             label="Total Balance"
             value={formatBalance(balance)}
             valueColor={balance < 0 ? "#ff4d4d" : "#ff1493"}
             valueShadow={balance < 0 ? "0 0 30px rgba(255,77,77,0.5)" : "0 0 30px rgba(255,20,147,0.5)"}
           />
-          <BudgetBlock icon="🔄" label="Transfer Budget" value={formatBalance(balance * 0.7)} />
+          <BudgetBlock label="Transfer Budget" value={formatBalance(balance * 0.7)} />
+          <BudgetBlock label="Wage Budget" value={formatBalance(balance * 0.3)} />
+          {/* Debt is hardcoded to €0 for every team for now */}
+          <BudgetBlock label="Debt" value={formatBalance(0)} />
         </div>
 
         <div style={{ height: "1px", background: "linear-gradient(to right, transparent, rgba(255,20,147,0.4), transparent)", marginBottom: "28px" }} />
