@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useAdmin } from "../context/AdminContext";
 import { db, PATHS } from "../firebase";
 import { ref, set, push, remove, onValue, get } from "firebase/database";
@@ -20,6 +20,7 @@ const TAB_LABELS = { topTargets: "Top Targets", listed: "Listed", scouts: "Scout
 export default function Navbar({ tokyoMenuItems, leagueMenuProps } = {}) {
   // leagueMenuProps: { league, season, teams, onAddTeam, onEditTeamIcon, onAddPlayerIcon }
   const location = useLocation();
+  const navigate = useNavigate();
   const { isAdmin, teamIconsCache, updateTeamIcon } = useAdmin();
   const isTransferPage = location.pathname === "/transfer-market";
 
@@ -316,6 +317,9 @@ export default function Navbar({ tokyoMenuItems, leagueMenuProps } = {}) {
     finally { setWindowSaving(false); }
   }
 
+  // Shown in every admin plus menu (transfer page, league pages, team management)
+  const broadcastItem = { icon: "📡", label: "Broadcasting Revenue", action: () => { navigate("/admin/broadcasting-revenue"); setPlusOpen(false); } };
+
   const dropdownItems = [
     { icon: "🖼️", label: "Add Transfer Slide", action: () => { setAddSlideOpen(true); setPlusOpen(false); } },
     { icon: "⏱️", label: "Add Countdown", action: () => { setAddCountdownOpen(true); setPlusOpen(false); } },
@@ -325,6 +329,7 @@ export default function Navbar({ tokyoMenuItems, leagueMenuProps } = {}) {
     { icon: "🗑️", label: "Delete Player", action: () => { setDeletePlayerOpen(true); setPlusOpen(false); } },
     { icon: "⏰", label: "Auction Deadline", action: () => { setAuctionDeadlineOpen(true); setPlusOpen(false); } },
     { icon: transferWindowOpen ? "🟢" : "🔴", label: `Transfer Window (${transferWindowOpen ? "Open" : "Closed"})`, action: () => { setWindowStatusOpen(true); setPlusOpen(false); } },
+    broadcastItem,
   ];
 
   return (
@@ -390,7 +395,7 @@ export default function Navbar({ tokyoMenuItems, leagueMenuProps } = {}) {
                 {plusOpen ? "✕" : "+"}
               </button>
               {plusOpen && (
-                <div style={{ position: "absolute", top: "calc(100% + 12px)", right: 0, background: "rgba(0,0,30,0.97)", backdropFilter: "blur(20px)", border: "1px solid rgba(255,20,147,0.35)", borderRadius: "20px", padding: "10px", minWidth: "340px", boxShadow: "0 20px 60px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,20,147,0.1)", zIndex: 600, animation: "dropIn 0.2s ease" }}>
+                <div style={{ position: "absolute", top: "calc(100% + 12px)", right: 0, background: "rgba(0,0,30,0.97)", backdropFilter: "blur(20px)", border: "1px solid rgba(255,20,147,0.35)", borderRadius: "20px", padding: "10px", minWidth: "min(680px, 92vw)", maxHeight: "80vh", overflowY: "auto", boxShadow: "0 20px 60px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,20,147,0.1)", zIndex: 600, animation: "dropIn 0.2s ease" }}>
                   {leagueMenuProps ? (
                     // League page plus menu
                     [
@@ -400,20 +405,21 @@ export default function Navbar({ tokyoMenuItems, leagueMenuProps } = {}) {
                       { icon: "🏆", label: "Edit Team Icon", action: () => { leagueMenuProps.onEditTeamIcon?.(); setPlusOpen(false); } },
                       { icon: "🧑", label: "Add Player Icon", action: () => { leagueMenuProps.onAddPlayerIcon?.(); setPlusOpen(false); } },
                       { icon: "⚙️", label: "League Settings", action: () => { setLeagueAdminOpen(true); setPlusOpen(false); } },
+                      broadcastItem,
                     ].map(({ icon, label, action }) => (
-                      <button key={label} onClick={action} style={{ display: "flex", alignItems: "center", gap: "18px", width: "100%", padding: "22px 24px", background: "transparent", border: "none", color: "#fff", fontFamily: "inherit", fontSize: "1.6rem", fontWeight: 600, cursor: "pointer", borderRadius: "14px", transition: "all 0.15s", textAlign: "left" }}
+                      <button key={label} onClick={action} style={{ display: "flex", alignItems: "center", gap: "18px", width: "100%", padding: "22px 24px", background: "transparent", border: "none", color: "#fff", fontFamily: "inherit", fontSize: "3.2rem", fontWeight: 600, cursor: "pointer", borderRadius: "14px", transition: "all 0.15s", textAlign: "left" }}
                         onMouseOver={e => e.currentTarget.style.background = "rgba(255,20,147,0.15)"}
                         onMouseOut={e => e.currentTarget.style.background = "transparent"}>
-                        <span style={{ fontSize: "2rem" }}>{icon}</span>
+                        <span style={{ fontSize: "4rem" }}>{icon}</span>
                         {label}
                       </button>
                     ))
                   ) : (
-                    (isTransferPage ? dropdownItems : tokyoMenuItems).map(({ icon, label, action }) => (
-                      <button key={label} onClick={action} style={{ display: "flex", alignItems: "center", gap: "18px", width: "100%", padding: "22px 24px", background: "transparent", border: "none", color: "#fff", fontFamily: "inherit", fontSize: "1.6rem", fontWeight: 600, cursor: "pointer", borderRadius: "14px", transition: "all 0.15s", textAlign: "left" }}
+                    (isTransferPage ? dropdownItems : [...tokyoMenuItems, broadcastItem]).map(({ icon, label, action }) => (
+                      <button key={label} onClick={action} style={{ display: "flex", alignItems: "center", gap: "18px", width: "100%", padding: "22px 24px", background: "transparent", border: "none", color: "#fff", fontFamily: "inherit", fontSize: "3.2rem", fontWeight: 600, cursor: "pointer", borderRadius: "14px", transition: "all 0.15s", textAlign: "left" }}
                         onMouseOver={e => e.currentTarget.style.background = "rgba(255,20,147,0.15)"}
                         onMouseOut={e => e.currentTarget.style.background = "transparent"}>
-                        <span style={{ fontSize: "2rem" }}>{icon}</span>
+                        <span style={{ fontSize: "4rem" }}>{icon}</span>
                         {label}
                       </button>
                     ))
