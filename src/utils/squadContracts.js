@@ -16,6 +16,9 @@
 // Signing many players at once (Auto Sign Contracts) is signContractsBulk: all or nothing,
 // one single write, the wage budget measured AFTER the signing fees come off the balance.
 //
+// Releasing a signed player (releasePlayer): he leaves the squad and his daily wage record stops, which
+// frees wage budget straight away. Free: the signing fee is not refunded, wages already paid stay paid.
+//
 // Everything derived (complete / registered / expired / days left / totals) is
 // CALCULATED from those fields and never stored.
 // ─────────────────────────────────────────────────────────────────────────
@@ -395,32 +398,57 @@ export async function signContractsBulk(team, entries, by = "manager") {
   }
 }
 
-// Delete a player by his database key. The player is removed first and checked, so a failed
-// delete is reported instead of looking like it worked. His daily wage record is then stopped
-// as a separate step: a problem there never blocks the delete (Team Management also cancels any
-// wage record whose player is no longer in the squad). Debits already written stay in the history.
+// Takes a player out of the squad by his database key and stops his daily wage record.
+// The player is removed first and checked, so a failed removal is reported instead of looking like it
+// worked. The wage record is then stopped as a separate step: a problem there never blocks the removal
+// (Team Management also cancels any wage record whose player is no longer in the squad).
+// Debits already written stay in the history. Used by deletePlayer and releasePlayer.
+async function removeFromSquad(team, playerId, { gerund, done }) {
+  if (!playerId) return { ok: false, message: "Player not found." };
+  const playerPath = `${squadPath(team)}/${playerId}`;
+  await remove(ref(db, playerPath));
+  const check = await get(ref(db, playerPath));
+  if (check.exists()) return { ok: false, message: `The player is still in the squad after ${gerund}. Check your permissions and try again.` };
+
+  try {
+    const wagePath = `${recurringPath(team)}/${wageRecordKey(playerId)}`;
+    const wageSnap = await get(ref(db, wagePath));
+    const status = wageSnap.val()?.status;
+    if (wageSnap.exists() && status !== "completed" && status !== "cancelled") {
+      await update(ref(db, wagePath), { status: "cancelled", cancelledAt: Date.now() });
+    }
+  } catch (e) {
+    console.error("Could not stop the wage record for", playerId, e);
+  }
+  return { ok: true, message: done };
+}
+
+// Delete a player by his database key (also stops his wages).
 export async function deletePlayer(team, playerId) {
   try {
-    if (!playerId) return { ok: false, message: "Player not found." };
-    const playerPath = `${squadPath(team)}/${playerId}`;
-    await remove(ref(db, playerPath));
-    const check = await get(ref(db, playerPath));
-    if (check.exists()) return { ok: false, message: "The player is still in the squad after deleting. Check your permissions and try again." };
-
-    try {
-      const wagePath = `${recurringPath(team)}/${wageRecordKey(playerId)}`;
-      const wageSnap = await get(ref(db, wagePath));
-      const status = wageSnap.val()?.status;
-      if (wageSnap.exists() && status !== "completed" && status !== "cancelled") {
-        await update(ref(db, wagePath), { status: "cancelled", cancelledAt: Date.now() });
-      }
-    } catch (e) {
-      console.error("Could not stop the wage record for", playerId, e);
-    }
-    return { ok: true, message: "Player deleted." };
+    return await removeFromSquad(team, playerId, { gerund: "deleting", done: "Player deleted." });
   } catch (e) {
     console.error("deletePlayer failed:", e);
     return { ok: false, message: "Could not delete the player: " + e.message };
+  }
+}
+
+// RELEASE a signed player. He is simply removed from the squad and his daily wage record stops, so
+// the wage budget is freed straight away. It costs nothing: the signing fee is not refunded and the
+// wages already paid stay paid. Managers can release their own signed players, and so can the admin.
+// Only signed players can be released (an unsigned player is deleted instead), and a player who is
+// out on loan can't be.
+export async function releasePlayer(team, playerId) {
+  try {
+    if (!playerId) return { ok: false, message: "Player not found." };
+    const p = await loadPlayer(team, playerId);
+    if (!p) return { ok: false, message: "Player not found." };
+    if (!p.contract?.signedAt) return { ok: false, message: "Only a signed player can be released." };
+    if (p.loanStatus === "out") return { ok: false, message: "This player is on loan and can't be released." };
+    return await removeFromSquad(team, playerId, { gerund: "releasing", done: "Player released." });
+  } catch (e) {
+    console.error("releasePlayer failed:", e);
+    return { ok: false, message: "Could not release the player: " + e.message };
   }
 }
 
