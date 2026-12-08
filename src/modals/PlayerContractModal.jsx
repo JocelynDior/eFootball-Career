@@ -5,7 +5,7 @@ import { ref, update, onValue } from "firebase/database";
 import {
   SQUAD_ROLES, SQUAD_MAX, CONTRACT_DAYS, RENEWAL_FEE, FIRST_SIGNING_FEE, SIGNING_CONTRACT_DAYS, EXPIRED_MESSAGE,
   isComplete, isExpired, isRegistered, daysLeft, getStatus, STATUS_LABELS, squadRoleLabel,
-  squadCounts, checkRoleLimit, checkSquadNumber, signContract, renewContract, deletePlayer, checkWageBudgetFor,
+  squadCounts, checkRoleLimit, checkSquadNumber, signContract, renewContract, deletePlayer, releasePlayer, checkWageBudgetFor,
 } from "../utils/squadContracts";
 import { checkWageFits } from "../utils/budgets";
 
@@ -16,6 +16,7 @@ const TEXT_SCALE = 2;
 const fs = (rem) => `${rem * TEXT_SCALE}rem`;
 
 const DELETE_CONFIRM = "Are you sure you want to delete this player? This action can't be undone.";
+const RELEASE_CONFIRM = "Are you sure you want to release this player? He leaves the club and his wage payments stop, which frees wage budget straight away. The signing fee is not refunded and wages already paid stay paid. This action can't be undone.";
 
 const inputStyle = {
   width: "100%", padding: "22px 28px", background: "rgba(255,255,255,0.06)",
@@ -74,6 +75,7 @@ export default function PlayerContractModal({ team, player = null, role = "reser
   // "form" | "notice" | "review" | "renew" | "expired"
   const [savedId, setSavedId] = useState(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [confirmingRelease, setConfirmingRelease] = useState(false);
   const [form, setForm] = useState({
     name: existing?.name || "",
     squadNumber: Number(existing?.squadNumber) > 0 ? String(existing.squadNumber) : "",
@@ -201,12 +203,37 @@ export default function PlayerContractModal({ team, player = null, role = "reser
     setBusy(false);
   }
 
+  // Release: only a signed player who is still at the club and not out on loan. Managers (their own
+  // players) and the admin can both do it. It is free.
+  const canRelease = !!existing && signed && !expired && !isLoanedOut;
+  async function handleRelease() {
+    if (!canRelease) return;
+    setBusy(true); setError("");
+    try {
+      const res = await releasePlayer(team, existing.id);
+      if (res.ok) onClose(); else { setError(res.message); setConfirmingRelease(false); }
+    } catch (e) { setError("Release failed: " + e.message); setConfirmingRelease(false); }
+    setBusy(false);
+  }
+
+  // The four contract actions share one 2x2 grid. The ones that don't apply to this player are greyed out.
+  const canRegister = !signed && !isLoanedOut && formComplete;
+  const canRenew = active && !isLoanedOut;
+  const canSave = !signed && !isLoanedOut;
+  const showGrid = !confirmingDelete && !confirmingRelease && (view === "form" || view === "review");
+  const gridBtn = (bg, border, color, enabled) => ({
+    ...btn(bg, border, color), flex: "none", minWidth: 0, width: "100%",
+    opacity: enabled && !busy ? 1 : 0.35, cursor: enabled && !busy ? "pointer" : "not-allowed",
+  });
+  const greyBg = ["rgba(255,255,255,0.06)", "rgba(255,255,255,0.12)"];
+
   const slotText = existing
     ? (existing.role === "starting" ? "Starting XI" : existing.role === "bench" ? "Bench" : "Reserves")
     : (role === "starting" ? `Starting XI · Slot ${slotIndex + 1}` : role === "bench" ? `Bench · Slot ${slotIndex + 1}` : "Reserves");
 
   const title =
     confirmingDelete ? "DELETE PLAYER" :
+    confirmingRelease ? "RELEASE PLAYER" :
     view === "notice" ? "REGISTER PLAYER" :
     view === "renew" ? "RENEW CONTRACT" :
     view === "expired" ? "CONTRACT EXPIRED" :
@@ -234,8 +261,16 @@ export default function PlayerContractModal({ team, player = null, role = "reser
           </div>
         )}
 
+        {/* ───────── RELEASE CONFIRMATION ───────── */}
+        {confirmingRelease && (
+          <div style={{ background: "rgba(255,170,0,0.1)", border: "1px solid rgba(255,170,0,0.45)", borderRadius: "16px", padding: "28px", color: "#ffb84d", fontSize: fs(2), lineHeight: 1.5, marginBottom: "20px" }}>
+            {RELEASE_CONFIRM}
+            {existing?.name ? <div style={{ color: "rgba(255,255,255,0.6)", fontSize: fs(1.6), marginTop: "10px" }}>{existing.name}</div> : null}
+          </div>
+        )}
+
         {/* ───────── ADD / EDIT ───────── */}
-        {!confirmingDelete && view === "form" && (
+        {!confirmingDelete && !confirmingRelease && view === "form" && (
           <>
             <div style={{ marginBottom: "16px" }}>
               <label style={labelStyle}>Player name *</label>
@@ -287,7 +322,7 @@ export default function PlayerContractModal({ team, player = null, role = "reser
         )}
 
         {/* ───────── REGISTER: SIGNING SLIDE ───────── */}
-        {!confirmingDelete && view === "notice" && (
+        {!confirmingDelete && !confirmingRelease && view === "notice" && (
           <div style={{ marginBottom: "20px" }}>
             <div style={{ background: "rgba(255,20,147,0.08)", border: "1px solid rgba(255,20,147,0.35)", borderRadius: "16px", padding: "28px", color: "#fff", fontSize: fs(2), lineHeight: 1.5, marginBottom: "16px", overflowWrap: "anywhere" }}>
               Signing {parsed.name} on a {SIGNING_MONTHS} months contract, signing fee is {moneyShort(FIRST_SIGNING_FEE)}
@@ -304,7 +339,7 @@ export default function PlayerContractModal({ team, player = null, role = "reser
         )}
 
         {/* ───────── REVIEW (read-only) ───────── */}
-        {!confirmingDelete && view === "review" && (
+        {!confirmingDelete && !confirmingRelease && view === "review" && (
           <div style={{ marginBottom: "20px" }}>
             <Row label="Name" value={(current.name || "").trim() || "—"} />
             <Row label="Squad number" value={Number(current.squadNumber) > 0 ? current.squadNumber : "—"} />
@@ -326,7 +361,7 @@ export default function PlayerContractModal({ team, player = null, role = "reser
         )}
 
         {/* ───────── RENEWAL SHEET ───────── */}
-        {!confirmingDelete && view === "renew" && existing && (
+        {!confirmingDelete && !confirmingRelease && view === "renew" && existing && (
           <div style={{ marginBottom: "20px" }}>
             <div style={{ marginBottom: "16px" }}>
               <label style={labelStyle}>Player name</label>
@@ -345,7 +380,7 @@ export default function PlayerContractModal({ team, player = null, role = "reser
         )}
 
         {/* ───────── EXPIRED ───────── */}
-        {!confirmingDelete && view === "expired" && (
+        {!confirmingDelete && !confirmingRelease && view === "expired" && (
           <div style={{ background: "rgba(255,153,51,0.1)", border: "1px solid rgba(255,153,51,0.45)", borderRadius: "16px", padding: "28px", color: "#ffb366", fontSize: fs(2), lineHeight: 1.6, marginBottom: "20px" }}>
             {EXPIRED_MESSAGE}
             {existing?.name ? <div style={{ color: "rgba(255,255,255,0.6)", fontSize: fs(1.6), marginTop: "10px" }}>{existing.name}</div> : null}
@@ -355,6 +390,17 @@ export default function PlayerContractModal({ team, player = null, role = "reser
         {error && <div style={{ color: "#ff6b6b", fontSize: fs(1.7), marginBottom: "16px", padding: "12px 16px", background: "rgba(255,0,0,0.1)", borderRadius: "10px" }}>{error}</div>}
 
         {/* ───────── BUTTONS ───────── */}
+        {showGrid && (
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+            <button onClick={handleRegister} disabled={busy || !canRegister} style={gridBtn("#FF1493", "#FF1493", "#fff", canRegister)}>📝 Register</button>
+            <button onClick={() => { setRenewName(existing.name || ""); setView("renew"); setError(""); }} disabled={busy || !canRenew} style={gridBtn("#FF1493", "#FF1493", "#fff", canRenew)}>🔄 Renew</button>
+            <button onClick={() => { setConfirmingRelease(true); setError(""); }} disabled={busy || !canRelease} style={gridBtn("rgba(255,170,0,0.15)", "rgba(255,170,0,0.45)", "#ffb84d", canRelease)}>🚪 Release</button>
+            <button onClick={() => { setConfirmingDelete(true); setError(""); }} disabled={busy || !canDelete} style={gridBtn("rgba(255,50,50,0.15)", "rgba(255,50,50,0.4)", "#ff6b6b", canDelete)}>🗑️ Delete</button>
+            <button onClick={handleSave} disabled={busy || !canSave} style={gridBtn(greyBg[0], greyBg[1], "#fff", canSave)}>{busy ? "Working..." : "💾 Save"}</button>
+            <button onClick={onClose} disabled={busy} style={gridBtn("rgba(255,255,255,0.06)", "rgba(255,255,255,0.1)", "#fff", true)}>Cancel</button>
+          </div>
+        )}
+
         <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
           {confirmingDelete && (
             <>
@@ -363,38 +409,28 @@ export default function PlayerContractModal({ team, player = null, role = "reser
             </>
           )}
 
-          {!confirmingDelete && view === "form" && (
+          {confirmingRelease && (
             <>
-              <button onClick={handleSave} disabled={busy} style={{ ...btn("rgba(255,255,255,0.12)", "rgba(255,255,255,0.2)"), opacity: busy ? 0.6 : 1 }}>{busy ? "Saving..." : "💾 Save"}</button>
-              <button onClick={handleRegister} disabled={busy || !formComplete} style={{ ...btn("#FF1493", "#FF1493"), opacity: busy || !formComplete ? 0.4 : 1, cursor: busy || !formComplete ? "not-allowed" : "pointer" }}>📝 Register</button>
-              {canDelete && <button onClick={() => { setConfirmingDelete(true); setError(""); }} disabled={busy} style={btn("rgba(255,50,50,0.15)", "rgba(255,50,50,0.4)", "#ff6b6b")}>🗑️ Delete</button>}
-              <button onClick={onClose} style={btn("rgba(255,255,255,0.06)", "rgba(255,255,255,0.1)")}>Cancel</button>
+              <button onClick={handleRelease} disabled={busy} style={{ ...btn("rgba(255,170,0,0.2)", "rgba(255,170,0,0.55)", "#ffb84d"), opacity: busy ? 0.6 : 1 }}>{busy ? "Releasing..." : "🚪 Yes, Release"}</button>
+              <button onClick={() => setConfirmingRelease(false)} disabled={busy} style={btn("rgba(255,255,255,0.1)", "rgba(255,255,255,0.2)")}>Cancel</button>
             </>
           )}
 
-          {!confirmingDelete && view === "notice" && (
+          {!confirmingDelete && !confirmingRelease && view === "notice" && (
             <>
               <button onClick={handleSign} disabled={busy} style={{ ...btn("#FF1493", "#FF1493"), opacity: busy ? 0.6 : 1 }}>{busy ? "Signing..." : "Sign Contract"}</button>
               <button onClick={handleReviewContract} disabled={busy} style={btn("rgba(255,255,255,0.1)", "rgba(255,255,255,0.2)")}>Review Contract</button>
             </>
           )}
 
-          {!confirmingDelete && view === "review" && (
-            <>
-              {active && !isLoanedOut && <button onClick={() => { setRenewName(existing.name || ""); setView("renew"); setError(""); }} style={btn("#FF1493", "#FF1493")}>🔄 Renew Contract</button>}
-              {isAdmin && canDelete && signed && <button onClick={() => { setConfirmingDelete(true); setError(""); }} disabled={busy} style={btn("rgba(255,50,50,0.15)", "rgba(255,50,50,0.4)", "#ff6b6b")}>🗑️ Delete (admin)</button>}
-              <button onClick={onClose} style={btn("rgba(255,255,255,0.06)", "rgba(255,255,255,0.1)")}>Close</button>
-            </>
-          )}
-
-          {!confirmingDelete && view === "renew" && (
+          {!confirmingDelete && !confirmingRelease && view === "renew" && (
             <>
               <button onClick={handleRenew} disabled={busy || !renewName.trim()} style={{ ...btn("#FF1493", "#FF1493"), opacity: busy || !renewName.trim() ? 0.5 : 1 }}>{busy ? "Signing..." : `Sign Renewal · ${money(RENEWAL_FEE)}`}</button>
               <button onClick={() => { setView("review"); setError(""); }} disabled={busy} style={btn("rgba(255,255,255,0.06)", "rgba(255,255,255,0.1)")}>Cancel</button>
             </>
           )}
 
-          {!confirmingDelete && view === "expired" && (
+          {!confirmingDelete && !confirmingRelease && view === "expired" && (
             <>
               {isAdmin && canDelete && <button onClick={() => { setConfirmingDelete(true); setError(""); }} disabled={busy} style={btn("rgba(255,50,50,0.15)", "rgba(255,50,50,0.4)", "#ff6b6b")}>🗑️ Delete (admin)</button>}
               <button onClick={onClose} style={btn("rgba(255,255,255,0.06)", "rgba(255,255,255,0.1)")}>Close</button>
