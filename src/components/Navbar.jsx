@@ -319,6 +319,7 @@ export default function Navbar({ tokyoMenuItems, leagueMenuProps } = {}) {
 
   // Shown in every admin plus menu (transfer page, league pages, team management)
   const broadcastItem = { icon: "📡", label: "Broadcasting Revenue", action: () => { navigate("/admin/broadcasting-revenue"); setPlusOpen(false); } };
+  const sponsorsItem = { icon: "🤝", label: "Sponsors", action: () => { navigate("/admin/sponsors"); setPlusOpen(false); } };
 
   const dropdownItems = [
     { icon: "🖼️", label: "Add Transfer Slide", action: () => { setAddSlideOpen(true); setPlusOpen(false); } },
@@ -330,6 +331,7 @@ export default function Navbar({ tokyoMenuItems, leagueMenuProps } = {}) {
     { icon: "⏰", label: "Auction Deadline", action: () => { setAuctionDeadlineOpen(true); setPlusOpen(false); } },
     { icon: transferWindowOpen ? "🟢" : "🔴", label: `Transfer Window (${transferWindowOpen ? "Open" : "Closed"})`, action: () => { setWindowStatusOpen(true); setPlusOpen(false); } },
     broadcastItem,
+    sponsorsItem,
   ];
 
   return (
@@ -406,6 +408,7 @@ export default function Navbar({ tokyoMenuItems, leagueMenuProps } = {}) {
                       { icon: "🧑", label: "Add Player Icon", action: () => { leagueMenuProps.onAddPlayerIcon?.(); setPlusOpen(false); } },
                       { icon: "⚙️", label: "League Settings", action: () => { setLeagueAdminOpen(true); setPlusOpen(false); } },
                       broadcastItem,
+                      sponsorsItem,
                     ].map(({ icon, label, action }) => (
                       <button key={label} onClick={action} style={{ display: "flex", alignItems: "center", gap: "18px", width: "100%", padding: "22px 24px", background: "transparent", border: "none", color: "#fff", fontFamily: "inherit", fontSize: "3.2rem", fontWeight: 600, cursor: "pointer", borderRadius: "14px", transition: "all 0.15s", textAlign: "left" }}
                         onMouseOver={e => e.currentTarget.style.background = "rgba(255,20,147,0.15)"}
@@ -415,7 +418,7 @@ export default function Navbar({ tokyoMenuItems, leagueMenuProps } = {}) {
                       </button>
                     ))
                   ) : (
-                    (isTransferPage ? dropdownItems : [...tokyoMenuItems, broadcastItem]).map(({ icon, label, action }) => (
+                    (isTransferPage ? dropdownItems : [...tokyoMenuItems, broadcastItem, sponsorsItem]).map(({ icon, label, action }) => (
                       <button key={label} onClick={action} style={{ display: "flex", alignItems: "center", gap: "18px", width: "100%", padding: "22px 24px", background: "transparent", border: "none", color: "#fff", fontFamily: "inherit", fontSize: "3.2rem", fontWeight: 600, cursor: "pointer", borderRadius: "14px", transition: "all 0.15s", textAlign: "left" }}
                         onMouseOver={e => e.currentTarget.style.background = "rgba(255,20,147,0.15)"}
                         onMouseOut={e => e.currentTarget.style.background = "transparent"}>
