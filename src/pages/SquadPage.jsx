@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import { db, PATHS } from "../firebase";
 import { ref, onValue, update, get } from "firebase/database";
 import { useAdmin } from "../context/AdminContext";
@@ -146,6 +146,7 @@ function TransfersTab({ team }) {
 // ── Main Squad Page ───────────────────────────────────────────────────────────
 export default function SquadPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { isAdmin, manager, managerLoading, teamIconsCache } = useAdmin();
   const [players, setPlayers] = useState([]);
   const [playersLoaded, setPlayersLoaded] = useState(false);
@@ -169,7 +170,12 @@ export default function SquadPage() {
   const [showAutoSign, setShowAutoSign] = useState(false);
   const [formationId, setFormationId] = useState(DEFAULT_FORMATION);
 
-  const team = manager?.team || adminTeam;
+  // Admin mode: the team picked on this page wins, then the team the admin was viewing in Team Management
+  // (sent by its TEAM tab), then the admin's own club. Managers always get their own club.
+  const viewedTeam = location.state?.team || null;
+  const team = isAdmin
+    ? (adminTeam || viewedTeam || manager?.team || null)
+    : (manager?.team || null);
   const teamPath = team ? `career_team_management/${team}/squad` : null;
 
   // Keep expiry labels fresh while the page stays open.
