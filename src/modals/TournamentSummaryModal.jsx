@@ -1,14 +1,12 @@
 import { useState, useEffect, useMemo } from "react";
 import { db, PATHS } from "../firebase";
 import { ref, onValue } from "firebase/database";
-import { buildTournamentPrompt } from "../utils/tournamentPrizes";
+import { buildTournamentPrompt, UEFA_KINDS, analyzeKnockout, paidStages } from "../utils/tournamentPrizes";
 
 // Opened from the admin page (pages/TeamAdminPage.jsx).
 // Props: { tournament, season, seasonLabel, teams: string[], onClose }
 // Shows the raw results of the ACTIVE season as plain text, stage in brackets, with the
 // ChatGPT prompt at the end, ready to copy.
-
-const UEFA_KINDS = new Set(["ucl", "uel", "uecl"]);
 
 // Same sort as the league table: points, goal difference, goals scored
 function sortTable(rows) {
@@ -45,9 +43,26 @@ export function buildSummaryText({ tournament, seasonLabel, teams, results, tabl
     lines.push(`${r.homeTeam} ${r.homeScore}-${r.awayScore} ${r.awayTeam}${stage ? ` (${stage})` : ""}`);
   }
 
+  const isUefa = UEFA_KINDS.has(tournament.kind);
+  if (isUefa) {
+    // The winner is whoever won the match whose stage is "Final". Calculated here, not left to guesswork.
+    const ko = analyzeKnockout(results);
+    const paid = new Set(paidStages(tournament.kind, ko));
+    lines.push("", "KNOCKOUT STAGES REACHED (a team counts once per stage, 1st and 2nd leg are the same stage)");
+    if (!ko.stages.length) lines.push("No knockout matches yet.");
+    for (const { stage, teams: stageTeams } of ko.stages) {
+      lines.push(`${stage}${paid.has(stage) ? "" : " (pays no Qualification money)"}: ${stageTeams.join(", ")}`);
+    }
+    if (ko.unknown.length) lines.push(`Unrecognised stage labels (not counted): ${ko.unknown.join(", ")}`);
+    const f = ko.final;
+    lines.push("", f.winner
+      ? `CHAMPION: ${f.winner} (won the Final: ${f.home} ${f.homeScore}-${f.awayScore} ${f.away})`
+      : `CHAMPION: none. ${f.reason}`);
+  }
+
   const rows = sortTable(table).filter((t) => (t.p ?? 0) > 0);
   if (rows.length) {
-    lines.push("", "TABLE");
+    lines.push("", isUefa ? "LEAGUE PHASE TABLE (ranking only, it does NOT decide the winner)" : "TABLE");
     rows.forEach((t, i) => {
       const gd = t.gd ?? 0;
       lines.push(`${i + 1}. ${t.name} - P${t.p ?? 0} W${t.w ?? 0} D${t.d ?? 0} L${t.l ?? 0} GD${gd > 0 ? "+" : ""}${gd} Pts${t.pts ?? t.points ?? 0}`);
