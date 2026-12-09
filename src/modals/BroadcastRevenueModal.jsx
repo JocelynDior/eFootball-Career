@@ -7,7 +7,7 @@ import { parseBroadcastText, formatEuro } from "../utils/broadcastParser";
 // Props: { tournament, season, seasonLabel, teams: string[], onClose }
 //
 // Step 1 (edit):   paste one payment per line:  Team : €50,000,000 - Champions League Season 1
-// Step 2 (review): "Approving X transactions", flagged lines, Confirm.
+// Step 2 (review): "Approving X transactions", flagged lines, Confirm (never blocked by flagged lines).
 // Confirm credits every club in ONE atomic write (all or nothing) as Broadcasting income.
 
 const ALL_MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
@@ -57,9 +57,11 @@ export default function BroadcastRevenueModal({ tournament, seasonLabel, teams =
     return () => { cancelled = true; };
   }, [step]); // eslint-disable-line react-hooks/exhaustive-deps -- parsed is frozen while reviewing
 
-  const blockingCount = parsed.errors.length + (missingClubs ? missingClubs.length : 0);
+  // Problems are only warnings now: the admin can always confirm. Lines the parser could not read are skipped
+  // (there is nothing valid to pay); every readable line is paid, including clubs without a record.
+  const problemCount = parsed.errors.length + (missingClubs ? missingClubs.length : 0);
   const canReview = parsed.count > 0 || parsed.errors.length > 0;
-  const canConfirm = step === "review" && !saving && missingClubs !== null && blockingCount === 0 && parsed.count > 0;
+  const canConfirm = step === "review" && !saving && parsed.count > 0;
 
   async function handleConfirm() {
     if (!canConfirm) return;
@@ -149,8 +151,13 @@ export default function BroadcastRevenueModal({ tournament, seasonLabel, teams =
           {(parsed.errors.length > 0 || (missingClubs && missingClubs.length > 0)) && (
             <div style={{ background: "rgba(255,77,77,0.1)", border: "1px solid rgba(255,77,77,0.5)", borderRadius: "14px", padding: "14px 18px", marginBottom: "14px" }}>
               <div style={{ color: "#ff6b6b", fontWeight: 800, fontSize: "1.3rem", marginBottom: "6px" }}>
-                {blockingCount} {blockingCount === 1 ? "problem" : "problems"} to fix before you can confirm
+                {problemCount} {problemCount === 1 ? "problem" : "problems"} found. You can still confirm.
               </div>
+              {parsed.errors.length > 0 && (
+                <div style={{ color: "rgba(255,255,255,0.7)", fontSize: "1.1rem", marginTop: "2px" }}>
+                  {parsed.errors.length === 1 ? "The line below can't be read and will be skipped (not paid)." : "The lines below can't be read and will be skipped (not paid)."}
+                </div>
+              )}
               {parsed.errors.map((e, i) => (
                 <div key={`e${i}`} style={{ color: "rgba(255,255,255,0.85)", fontSize: "1.1rem", marginTop: "6px", overflowWrap: "anywhere" }}>
                   Line {e.lineNo}: {e.reason}<br /><span style={{ color: "rgba(255,255,255,0.45)" }}>{e.line}</span>
@@ -158,7 +165,7 @@ export default function BroadcastRevenueModal({ tournament, seasonLabel, teams =
               ))}
               {(missingClubs || []).map((t) => (
                 <div key={`m${t}`} style={{ color: "rgba(255,255,255,0.85)", fontSize: "1.1rem", marginTop: "6px" }}>
-                  {t} has no club record under Team Management, so it can&apos;t be paid
+                  {t} has no club record under Team Management yet. It will still be paid if you confirm.
                 </div>
               ))}
             </div>
@@ -193,7 +200,7 @@ export default function BroadcastRevenueModal({ tournament, seasonLabel, teams =
 
           <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
             <button disabled={!canConfirm} onClick={handleConfirm} style={primaryBtn(canConfirm)}>
-              {saving ? "Paying..." : `Confirm ${parsed.count} ${parsed.count === 1 ? "payment" : "payments"}`}
+              {saving ? "Paying..." : `${problemCount > 0 ? "Confirm anyway: " : "Confirm "}${parsed.count} ${parsed.count === 1 ? "payment" : "payments"}`}
             </button>
             <button disabled={saving} onClick={() => setStep("edit")} style={secondaryBtn}>Back</button>
           </div>
