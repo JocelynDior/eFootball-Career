@@ -2084,7 +2084,7 @@ export default function TeamManagementPage() {
             activeTab={tab}
             onTabChange={(id) => {
               if (id === "squad") {
-                navigate("/squad");
+                navigate("/squad", { state: { team } }); // squad page opens the team being viewed here
               } else {
                 setTab(id);
               }
