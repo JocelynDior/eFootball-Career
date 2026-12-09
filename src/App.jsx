@@ -59,6 +59,7 @@ import AuctionBidModal from "./modals/AuctionBidModal";
 import PlayerPopupModal from "./modals/PlayerPopupModal";
 import AIAgentPage from "./pages/AIAgentPage";
 import TeamAdminPage from "./pages/TeamAdminPage";
+import SponsorsAdminPage from "./pages/SponsorsAdminPage";
 
 const INACTIVITY_LIMIT = 10 * 60 * 1000; // 10 minutes
 const INACTIVE_FLAG_KEY = "careerInactiveAt";
@@ -196,6 +197,7 @@ function AppInner() {
         <Route path="/eawards"           element={<EAwardsPage />} />
         <Route path="/admin/ai-agent"    element={<AIAgentPage />} />
         <Route path="/admin/broadcasting-revenue" element={<TeamAdminPage />} />
+        <Route path="/admin/sponsors" element={<SponsorsAdminPage />} />
       </Routes>
       )}
       <BottomNavBar />
