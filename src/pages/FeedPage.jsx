@@ -2,7 +2,6 @@ import { useState, useEffect } from "react";
 import { db, PATHS } from "../firebase";
 import { ref, onValue, set, push, remove } from "firebase/database";
 import { useAdmin } from "../context/AdminContext";
-import { useMusic } from "../context/MusicContext";
 import Navbar from "../components/Navbar";
 import Feed from "../components/Feed";
 import Modal from "../components/Modal";
@@ -10,10 +9,36 @@ import BackgroundVideo from "../components/BackgroundVideo";
 import HeadlineSlideshow from "../components/HeadlineSlideshow";
 import CountdownSlideshow from "../components/CountdownSlideshow";
 import BottomNavBar from "../components/BottomNavBar";
-import LoadingSpinner from "../components/LoadingSpinner";
 import { uploadToImgBB } from "../utils/imgUpload";
 
 const HEADLINE_CACHE_KEY = "careerHeadlineImages";
+
+function getCachedHeadlineUrl() {
+  try { return (JSON.parse(localStorage.getItem(HEADLINE_CACHE_KEY) || "[]"))[0] || ""; } catch { return ""; }
+}
+
+// Shown in the headlines slot until the real headlines arrive. Uses the last
+// seen headline image (cached in localStorage) so returning users see it instantly.
+function HeadlineSkeleton({ cachedUrl }) {
+  return (
+    <div style={{ position: "relative", width: "100%", aspectRatio: "16/7", overflow: "hidden", background: "rgba(255,255,255,0.04)" }}>
+      {cachedUrl ? (
+        <img src={cachedUrl} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+      ) : (
+        <div className="hl-shimmer" style={{ width: "100%", height: "100%" }} />
+      )}
+      <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: "60%", background: "linear-gradient(to top, rgba(0,0,20,0.7), transparent)" }} />
+      <style>{`
+        @keyframes hlShimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+        .hl-shimmer {
+          background: linear-gradient(90deg, rgba(255,255,255,0.04) 25%, rgba(255,20,147,0.12) 50%, rgba(255,255,255,0.04) 75%);
+          background-size: 200% 100%;
+          animation: hlShimmer 1.6s linear infinite;
+        }
+      `}</style>
+    </div>
+  );
+}
 
 function saveHeadlineCache(headlines) {
   try {
@@ -24,7 +49,6 @@ function saveHeadlineCache(headlines) {
 
 export default function FeedPage() {
   const { isAdmin } = useAdmin();
-  const { loadingVideoUrl, settingsLoaded } = useMusic();
 
   const [videoInput, setVideoInput] = useState("");
   const [videoModalOpen, setVideoModalOpen] = useState(false);
@@ -33,12 +57,8 @@ export default function FeedPage() {
   const [saving, setSaving] = useState(false);
   const [headlines, setHeadlines] = useState([]);
   const [countdowns, setCountdowns] = useState([]);
-
-  // ── Loading gates ──────────────────────────────────────────────────────────
-  const [countdownsReady, setCountdownsReady] = useState(false);
-  const [dataReady, setDataReady] = useState(false);
-  const [fadeOut, setFadeOut] = useState(false);
-  const [pageReady, setPageReady] = useState(false);
+  const [headlinesLoaded, setHeadlinesLoaded] = useState(false);
+  const [cachedHeadlineUrl] = useState(getCachedHeadlineUrl);
 
   // Headline form
   const [hlCaption, setHlCaption] = useState("");
@@ -61,13 +81,13 @@ export default function FeedPage() {
       const d = snap.val();
       const list = d ? Object.entries(d).map(([k, v]) => ({ id: k, ...v })) : [];
       setHeadlines(list);
+      setHeadlinesLoaded(true);
       saveHeadlineCache(list);
     });
 
     const unsub3 = onValue(ref(db, `${PATHS.globalSettings}/countdowns`), snap => {
       const d = snap.val();
       setCountdowns(d ? Object.entries(d).map(([k, v]) => ({ id: k, ...v })) : []);
-      setCountdownsReady(true);
     });
 
     // League icons — load from cache instantly, update in background
@@ -83,33 +103,6 @@ export default function FeedPage() {
 
     return () => { unsub1(); unsub2(); unsub3(); };
   }, []);
-
-  // ── Gate: settings loaded + countdowns ready → dataReady ──────────────────
-  useEffect(() => {
-    if (settingsLoaded && countdownsReady) {
-      setDataReady(true);
-    }
-  }, [settingsLoaded, countdownsReady]);
-
-  // ── Fallback: never block longer than 2.5s regardless ─────────────────────
-  useEffect(() => {
-    const id = setTimeout(() => setDataReady(true), 2500);
-    return () => clearTimeout(id);
-  }, []);
-
-  // ── No-video path ─────────────────────────────────────────────────────────
-  useEffect(() => {
-    if (!dataReady || loadingVideoUrl) return;
-    setFadeOut(true);
-    setTimeout(() => setPageReady(true), 420);
-  }, [dataReady, loadingVideoUrl]);
-
-  // ── Video path ────────────────────────────────────────────────────────────
-  useEffect(() => {
-    if (!dataReady || !loadingVideoUrl) return;
-    const id = setTimeout(() => setPageReady(true), 1200);
-    return () => clearTimeout(id);
-  }, [dataReady, loadingVideoUrl]);
 
   // ── Admin handlers ─────────────────────────────────────────────────────────
   async function handleSaveVideo() {
@@ -166,11 +159,7 @@ export default function FeedPage() {
     <div style={{ minHeight: "100vh", background: "transparent", fontFamily: "'Inter', sans-serif", position: "relative" }}>
       <BackgroundVideo />
 
-      {!pageReady && (
-        <LoadingSpinner fadeOut={fadeOut} dataReady={dataReady} />
-      )}
-
-      <div style={{ visibility: pageReady ? "visible" : "hidden" }}>
+      <div>
         <Navbar />
 
         <div style={{
@@ -180,7 +169,9 @@ export default function FeedPage() {
           WebkitBackdropFilter: "blur(16px)",
           borderBottom: "1px solid rgba(255,20,147,0.15)",
         }}>
-          <HeadlineSlideshow headlines={headlines} />
+          {headlinesLoaded
+            ? <HeadlineSlideshow headlines={headlines} />
+            : <HeadlineSkeleton cachedUrl={cachedHeadlineUrl} />}
           <CountdownSlideshow countdowns={countdowns} />
         </div>
 
