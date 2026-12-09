@@ -3,7 +3,7 @@ import ReactDOM from "react-dom";
 import { db } from "../firebase";
 import { ref, update, onValue } from "firebase/database";
 import {
-  SQUAD_ROLES, SQUAD_MAX, CONTRACT_DAYS, RENEWAL_FEE, FIRST_SIGNING_FEE, SIGNING_CONTRACT_DAYS, EXPIRED_MESSAGE,
+  SQUAD_ROLES, SQUAD_MAX, CONTRACT_DAYS, FIRST_SIGNING_FEE, SIGNING_CONTRACT_DAYS, EXPIRED_MESSAGE,
   isComplete, isExpired, isRegistered, daysLeft, getStatus, STATUS_LABELS, squadRoleLabel,
   squadCounts, checkRoleLimit, checkSquadNumber, signContract, renewContract, deletePlayer, releasePlayer, checkWageBudgetFor,
 } from "../utils/squadContracts";
@@ -86,6 +86,7 @@ export default function PlayerContractModal({ team, player = null, role = "reser
     squadRole: existing ? (existing.squadRole ?? "rotation") : "",
   });
   const [renewName, setRenewName] = useState(existing?.name || "");
+  const [renewWage, setRenewWage] = useState(Number(existing?.wagePerSeason) > 0 ? String(existing.wagePerSeason) : "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -184,9 +185,17 @@ export default function PlayerContractModal({ team, player = null, role = "reser
     setView("form"); setError("");
   }
 
+  // Renewal: any wage above 0 is allowed (no fee, no cap). Shown only as information: what is left of the
+  // wage budget once this wage replaces the player's current one.
+  const renewWageNum = renewWage === "" ? 0 : Number(renewWage);
+  const canSignRenewal = !!renewName.trim() && renewWageNum > 0;
+  const renewBudgetLeft = balance === null || !existing
+    ? null
+    : checkWageFits(balance, allPlayers, renewWageNum, { excludePlayerId: existing.id, now }).remaining - renewWageNum;
+
   async function handleRenew() {
     setBusy(true); setError("");
-    const res = await renewContract(team, existing.id, { name: renewName, by });
+    const res = await renewContract(team, existing.id, { name: renewName, wagePerSeason: Number(renewWage), by });
     setBusy(false);
     if (res.ok) onClose(); else setError(res.message); // the player keeps his slot either way
   }
@@ -368,13 +377,25 @@ export default function PlayerContractModal({ team, player = null, role = "reser
               <input value={renewName} onChange={(e) => { setRenewName(e.target.value); setError(""); }} style={inputStyle} />
             </div>
             <Row label="Squad number" value={existing.squadNumber} />
-            <Row label="Wage per season" value={money(existing.wagePerSeason)} />
+            <div style={{ marginBottom: "16px" }}>
+              <label style={labelStyle}>Wage per season (€)</label>
+              <input
+                inputMode="numeric"
+                value={renewWage}
+                onChange={(e) => { setRenewWage(digits(e.target.value, 12)); setError(""); }}
+                placeholder={String(existing.wagePerSeason || "")}
+                style={inputStyle}
+              />
+            </div>
             <Row label="Player value" value={money(existing.value)} />
             <Row label="Squad role" value={squadRoleLabel(existing.squadRole || "rotation")} />
             <Row label="New contract length" value={`${CONTRACT_DAYS} days from today`} />
-            <Row label="Renewal fee" value={money(RENEWAL_FEE)} />
+            <Row label="Renewal fee" value="None" />
+            {renewBudgetLeft !== null && renewWageNum > 0 && (
+              <Row label="Wage budget left after renewal" value={`${renewBudgetLeft < 0 ? "-" : ""}${money(Math.abs(Math.floor(renewBudgetLeft)))}`} />
+            )}
             <div style={{ color: "rgba(255,255,255,0.45)", fontSize: fs(1.4), marginTop: "12px" }}>
-              The fee is only charged when you sign below. Cancelling charges nothing.
+              Renewing is free. Signing below changes this player's wage payments and your wage budget to the new wage. Cancelling changes nothing.
             </div>
           </div>
         )}
@@ -393,7 +414,7 @@ export default function PlayerContractModal({ team, player = null, role = "reser
         {showGrid && (
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
             <button onClick={handleRegister} disabled={busy || !canRegister} style={gridBtn("#FF1493", "#FF1493", "#fff", canRegister)}>📝 Register</button>
-            <button onClick={() => { setRenewName(existing.name || ""); setView("renew"); setError(""); }} disabled={busy || !canRenew} style={gridBtn("#FF1493", "#FF1493", "#fff", canRenew)}>🔄 Renew</button>
+            <button onClick={() => { setRenewName(existing.name || ""); setRenewWage(Number(existing.wagePerSeason) > 0 ? String(existing.wagePerSeason) : ""); setView("renew"); setError(""); }} disabled={busy || !canRenew} style={gridBtn("#FF1493", "#FF1493", "#fff", canRenew)}>🔄 Renew</button>
             <button onClick={() => { setConfirmingRelease(true); setError(""); }} disabled={busy || !canRelease} style={gridBtn("rgba(255,170,0,0.15)", "rgba(255,170,0,0.45)", "#ffb84d", canRelease)}>🚪 Release</button>
             <button onClick={() => { setConfirmingDelete(true); setError(""); }} disabled={busy || !canDelete} style={gridBtn("rgba(255,50,50,0.15)", "rgba(255,50,50,0.4)", "#ff6b6b", canDelete)}>🗑️ Delete</button>
             <button onClick={handleSave} disabled={busy || !canSave} style={gridBtn(greyBg[0], greyBg[1], "#fff", canSave)}>{busy ? "Working..." : "💾 Save"}</button>
@@ -425,7 +446,7 @@ export default function PlayerContractModal({ team, player = null, role = "reser
 
           {!confirmingDelete && !confirmingRelease && view === "renew" && (
             <>
-              <button onClick={handleRenew} disabled={busy || !renewName.trim()} style={{ ...btn("#FF1493", "#FF1493"), opacity: busy || !renewName.trim() ? 0.5 : 1 }}>{busy ? "Signing..." : `Sign Renewal · ${money(RENEWAL_FEE)}`}</button>
+              <button onClick={handleRenew} disabled={busy || !canSignRenewal} style={{ ...btn("#FF1493", "#FF1493"), opacity: busy || !canSignRenewal ? 0.5 : 1 }}>{busy ? "Signing..." : "Sign Renewal"}</button>
               <button onClick={() => { setView("review"); setError(""); }} disabled={busy} style={btn("rgba(255,255,255,0.06)", "rgba(255,255,255,0.1)")}>Cancel</button>
             </>
           )}
