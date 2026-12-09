@@ -5,6 +5,7 @@
 // 0 = leagues, 1 = cups, 2 = super cups). It is copied rather than imported so the
 // league grid stays untouched; if a slot changes there, change it here too.
 import { SUPER_CUPS } from "./superCupConfig";
+import { normStage } from "./uefaStage";
 
 export const ADMIN_MODE_LABELS = ["LEAGUES", "CUPS", "SUPER CUPS"];
 
@@ -83,7 +84,7 @@ export function contentForMode(slot, mode) {
 // Club World Cup = same as Europa League. Domestic cups = half of the domestic league.
 // Super cups (domestic and UEFA) pay nothing.
 export const PRIZE_RULES = {
-  ucl:  { winner: 80_000_000, koStage: 10_000_000 },
+  ucl:  { winner: 80_000_000, koStage: 10_000_000, koStages: ["Quarter Final", "Semi Final", "Final"] }, // Play-off pays nothing
   uel:  { winner: 40_000_000, koStage: 5_000_000 },
   uecl: { winner: 26_700_000, koStage: 3_300_000 },
   cwc:  { winner: 40_000_000, koStage: 5_000_000 },
@@ -94,6 +95,69 @@ export const PRIZE_RULES = {
 
 export function hasPrizeMoney(kind) {
   return !!PRIZE_RULES[kind];
+}
+
+// ── UEFA knockout analysis (Champions / Europa / Conference) ──────────────────
+// The winner is the winner of the match whose stage is "Final", NOT the league phase leader.
+// A team reaching a stage counts ONCE for it: "Quarter Final 1st Leg" and "Quarter Final 2nd Leg"
+// are the same stage. Calculated here so nobody (ChatGPT included) has to guess it.
+export const UEFA_KINDS = new Set(["ucl", "uel", "uecl"]);
+export const KNOCKOUT_ORDER = ["Play-off", "Round of 32", "Round of 16", "Quarter Final", "Semi Final", "Final"];
+
+// "Quarter Final 1st Leg" / "Quarter-Final – 2nd Leg" -> "Quarter Final". Unknown labels -> null.
+export function canonicalStage(stage) {
+  const n = normStage(stage).replace(/(1st|2nd|first|second)leg\d?/g, "").replace(/leg\d?$/, "");
+  if (!n) return null;
+  if (n.includes("playoff")) return "Play-off";
+  if (n.includes("roundof32")) return "Round of 32";
+  if (n.includes("roundof16")) return "Round of 16";
+  if (n.includes("quarterfinal")) return "Quarter Final";
+  if (n.includes("semifinal")) return "Semi Final";
+  if (n === "final") return "Final";
+  return null;
+}
+
+/**
+ * @param {Array} results approved results of the tournament, in the order they were played
+ * @returns {{ stages: {stage:string, teams:string[]}[], unknown: string[],
+ *             final: { played:boolean, home?:string, away?:string, homeScore?:number, awayScore?:number,
+ *                      winner:string|null, reason:string } }}
+ */
+export function analyzeKnockout(results) {
+  const byStage = new Map(); // canonical stage -> Set of teams
+  const unknown = new Set();
+  let finalMatch = null;
+
+  for (const r of results || []) {
+    const raw = typeof r?.stage === "string" ? r.stage.trim() : "";
+    if (!raw) continue; // league phase match
+    const st = canonicalStage(raw);
+    if (!st) { unknown.add(raw); continue; }
+    if (!byStage.has(st)) byStage.set(st, new Set());
+    byStage.get(st).add(r.homeTeam);
+    byStage.get(st).add(r.awayTeam);
+    if (st === "Final") finalMatch = r; // the last approved Final result is the one that counts
+  }
+
+  const stages = KNOCKOUT_ORDER.filter((st) => byStage.has(st)).map((st) => ({ stage: st, teams: [...byStage.get(st)] }));
+
+  let final = { played: false, winner: null, reason: "The Final has not been played yet." };
+  if (finalMatch) {
+    const hs = Number(finalMatch.homeScore), as = Number(finalMatch.awayScore);
+    const base = { played: true, home: finalMatch.homeTeam, away: finalMatch.awayTeam, homeScore: hs, awayScore: as };
+    if (finalMatch.forfeitType === "no_contest") final = { ...base, winner: null, reason: "The Final was a no contest, so there is no winner from the score." };
+    else if (!Number.isFinite(hs) || !Number.isFinite(as)) final = { ...base, winner: null, reason: "The Final score could not be read." };
+    else if (hs === as) final = { ...base, winner: null, reason: `The Final ended level (${hs}-${as}) and no penalty result is stored, so the winner cannot be read from the score.` };
+    else final = { ...base, winner: hs > as ? finalMatch.homeTeam : finalMatch.awayTeam, reason: "" };
+  }
+  return { stages, unknown: [...unknown], final };
+}
+
+// Stages that pay Qualification money for this tournament kind (UCL: Quarter Final, Semi Final, Final only).
+export function paidStages(kind, knockout) {
+  const only = PRIZE_RULES[kind]?.koStages;
+  const all = (knockout?.stages || []).map((x) => x.stage);
+  return only ? all.filter((st) => only.includes(st)) : all;
 }
 
 const eur = (n) => "€" + Number(n).toLocaleString("en-US");
@@ -116,9 +180,13 @@ function prizeRuleLines(kind) {
       "Every other team: a participation Bonus that you estimate (see below)",
     ];
   }
+  const stageRule = r.koStages
+    ? `Qualification: ${eur(r.koStage)} once for each of these stages a team reached: ${r.koStages.join(", ")}. No other stage pays Qualification money`
+    : `Qualification: ${eur(r.koStage)} once for every knockout stage a team reached (Play-off, Round of 32, Round of 16, Quarter Final, Semi Final, Final: whichever this tournament has)`;
   return [
-    `Champions (tournament winner): ${eur(r.winner)}`,
-    `Qualification: ${eur(r.koStage)} for every knockout stage a team qualified for (Play-off, Round of 32, Round of 16, Quarter-Final, Semi-Final, Final: whichever this tournament has)`,
+    `Champions (tournament winner): ${eur(r.winner)}, paid ONLY to the winner of the match whose stage is "Final". The team that finished first in the league phase is NOT the winner`,
+    stageRule,
+    "A team is paid once per stage: 1st leg and 2nd leg are the same stage, never pay a stage twice",
     "Qualification money is paid on top of the Champions money",
     "Every other team: a participation Bonus that you estimate (see below)",
   ];
@@ -144,6 +212,19 @@ export function buildTournamentPrompt({ tournamentName, seasonLabel, kind }) {
   }
 
   const rules = prizeRuleLines(kind).map((l) => `- ${l}`).join("\n");
+  const uefa = UEFA_KINDS.has(kind);
+  const qualExample = uefa
+    ? `${title} Quarter Final Qualification`
+    : `${title} Qualification`;
+  const uefaReading = uefa
+    ? [
+        "How to read the results above (very important):",
+        "- The league phase table is only a ranking. Finishing first in it does NOT make a team the winner and earns no Champions money.",
+        "- Champions money goes to the team named on the CHAMPION line above, and to nobody else. If that line says there is no champion, write no Champions line.",
+        "- Qualification money: use the KNOCKOUT STAGES REACHED lines above. One line per team per paid stage, never two lines for the same team and stage.",
+        "",
+      ]
+    : [];
 
   return [
     bar,
@@ -163,13 +244,14 @@ export function buildTournamentPrompt({ tournamentName, seasonLabel, kind }) {
     "",
     "Only use the results above. Do not invent teams or matches. Use the team names exactly as they are written in the results.",
     "",
+    ...uefaReading,
     "Output rules (very important):",
     "- One payment per line, in exactly this format:",
     `  Team Name : €50,000,000 - ${tournamentName} ${seasonLabel} Champions`,
     "- The text after the dash is the source. End it with the category: Qualification, Bonus or Champions.",
-    `  Examples: "${title} Qualification", "${title} Bonus", "${title} Champions"`,
+    `  Examples: "${qualExample}", "${title} Bonus", "${title} Champions"`,
     "- Write the full amount with commas, never abbreviations like 50M.",
-    "- A team can have several lines, for example one Qualification line and one Champions line.",
+    "- A team can have several lines, for example one Qualification line per stage reached and one Champions line.",
     "- No headings, no bullets, no numbering, no table, no code block, no explanations. Only the payment lines.",
   ].join("\n");
 }
