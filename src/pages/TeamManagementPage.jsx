@@ -10,6 +10,8 @@ import TabBar from "../components/TabBar";
 import InlineSpinner from "../components/InlineSpinner";
 import Modal from "../components/Modal";
 import StadiumModal from "../modals/StadiumModal";
+import SponsorsModal from "../modals/SponsorsModal";
+import { listSponsors } from "../utils/sponsorParser";
 import TeamModal from "../modals/TeamModal";
 import TeamHistoryModal from "../modals/TeamHistoryModal";
 import FinanceDateFilterModal from "../modals/FinanceDateFilterModal";
@@ -17,7 +19,7 @@ import AdminFinanceModal from "../modals/AdminFinanceModal";
 import RequestFinanceLoanModal from "../modals/RequestFinanceLoanModal";
 
 const TABS = [
-  { id: "stadium", label: "STADIUM" },
+  { id: "stadium", label: "OVERVIEW" },
   { id: "squad", label: "TEAM" },
   { id: "transfers", label: "TRANSFERS" },
   { id: "finance", label: "FINANCE" },
@@ -496,24 +498,17 @@ function StadiumTab({ team, isAdmin, onEditStadium }) {
   const [underConstruction, setUnderConstruction] = useState(false);
   const [savingConstruction, setSavingConstruction] = useState(false);
   const [homeGamesCount, setHomeGamesCount] = useState(0);
-  const [sponsorText, setSponsorText] = useState("");
+  const [sponsorRecord, setSponsorRecord] = useState(null);
+  const [showSponsors, setShowSponsors] = useState(false);
   const timerRef = useRef(null);
 
-  // ── Latest two sponsors from the Finance tab ("Emirates & Adidas") ───
+  // ── Saved sponsor deals (career_team_management/<team>/sponsors) ───
   useEffect(() => {
     if (!team) return;
-    const unsub = onValue(ref(db, `career_team_management/${team}/finance/transactions`), snap => {
-      const txs = Object.values(snap.val() || {})
-        .filter(t => t.type === "income" && t.category === "Sponsorship" && t.source && String(t.source).trim())
-        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-      const names = [];
-      for (const t of txs) {
-        const name = String(t.source).trim();
-        if (!names.some(n => n.toLowerCase() === name.toLowerCase())) names.push(name);
-        if (names.length === 2) break;
-      }
-      setSponsorText(names.join(" & "));
-    });
+    setSponsorRecord(null);
+    const unsub = onValue(ref(db, `career_team_management/${team}/sponsors`), snap => {
+      setSponsorRecord(snap.val() || null);
+    }, () => setSponsorRecord(null));
     return () => unsub();
   }, [team]);
 
@@ -668,6 +663,7 @@ function StadiumTab({ team, isAdmin, onEditStadium }) {
   const ticketPrice = data?.ticketPrice ? Number(data.ticketPrice) : 0;
   const ticketsSold = homeGamesCount * capacity;
   const stadiumIncome = ticketsSold * ticketPrice;
+  const sponsorText = listSponsors(sponsorRecord).map(d => d.name).join(", ");
 
   if (!stadiumLoaded) return <InlineSpinner label="LOADING STADIUM..." padding="80px 20px" />;
 
@@ -762,13 +758,15 @@ function StadiumTab({ team, isAdmin, onEditStadium }) {
           {
             label: "Sponsor",
             value: sponsorText || "—",
+            onClick: () => setShowSponsors(true),
+            info: "Tap to see sponsor deals",
           },
           {
             label: "Stadium Revenue",
             value: stadiumIncome > 0 ? `€${stadiumIncome.toLocaleString()}` : "—",
           },
-        ].map(({ label, value, info }, i, arr) => (
-          <div key={label} style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center", gap: "12px", padding: "40px 24px", borderBottom: i < arr.length - 1 ? "1px solid rgba(255,20,147,0.1)" : "none", background: i % 2 === 0 ? "rgba(255,255,255,0.02)" : "transparent" }}>
+        ].map(({ label, value, info, onClick }, i, arr) => (
+          <div key={label} onClick={onClick} style={{ cursor: onClick ? "pointer" : "default", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center", gap: "12px", padding: "40px 24px", borderBottom: i < arr.length - 1 ? "1px solid rgba(255,20,147,0.1)" : "none", background: i % 2 === 0 ? "rgba(255,255,255,0.02)" : "transparent" }}>
             <span style={{ color: "rgba(255,255,255,0.6)", fontSize: "2.6rem" }}>{label}</span>
             <span style={{ color: "#fff", fontWeight: 700, fontSize: "3.2rem", overflowWrap: "anywhere" }}>{value}</span>
             {info && <span style={{ color: "rgba(255,255,255,0.4)", fontSize: "1.8rem" }}>{info}</span>}
@@ -788,6 +786,10 @@ function StadiumTab({ team, isAdmin, onEditStadium }) {
       )}
 
       {showUpgrade && <UpgradeStadiumPopup team={team} onClose={() => setShowUpgrade(false)} />}
+
+      <Modal active={showSponsors} onClose={() => setShowSponsors(false)} wide>
+        <SponsorsModal team={team} isAdmin={isAdmin} onClose={() => setShowSponsors(false)} />
+      </Modal>
     </div>
   );
 }
