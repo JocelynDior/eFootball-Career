@@ -35,7 +35,7 @@ export const MIN_REGISTERED = 22;
 export const CONTRACT_DAYS = 30;               // renewal length (unchanged)
 export const SIGNING_CONTRACT_DAYS = 90;       // first contract: 3 months
 export const WAGE_DAYS = 90;                   // the season wage is billed over these days
-export const RENEWAL_FEE = 1_000_000;
+export const RENEWAL_FEE = 0;                  // renewals are free; only the wage changes
 export const FIRST_SIGNING_FEE = 500_000;
 export const SIGNING_FEE_CATEGORY = "Contract Signing";
 export const REMINDER_DAYS = 5;
@@ -452,9 +452,43 @@ export async function releasePlayer(team, playerId) {
   }
 }
 
-// Renew ONE active contract. The fee is charged only when this function runs
-// (the user finished and signed); cancelling the sheet never calls it.
-export async function renewContract(team, playerId, { name, by = "manager" } = {}) {
+// The running daily wage record of a player (wage_{playerId}) after a renewal: from now on it bills the NEW
+// wage per day (new wage / 90) for the days of that record that have not been billed yet. Days already billed
+// stay as they were. Returns the multi-path updates to merge into the renewal write ({} if no record is running,
+// e.g. it already finished: then the new wagePerSeason is what the season-change wage charge uses).
+async function wageRecordRenewalUpdates(team, playerId, newWage, playerName) {
+  const rid = wageRecordKey(playerId);
+  const base = `${recurringPath(team)}/${rid}`;
+  const rec = (await get(ref(db, base))).val();
+  if (!rec || rec.status === "completed" || rec.status === "cancelled") return {};
+
+  const txs = Object.values((await get(ref(db, txPath(team)))).val() || {}).filter((t) => t?.recurringId === rid);
+  const debited = txs.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+  const debitedDates = new Set(txs.filter((t) => t.debitDate).map((t) => t.debitDate));
+
+  // Days of the 90-day record not billed yet (same date keys the daily processor uses).
+  const cursor = new Date(rec.startTs);
+  cursor.setHours(0, 0, 0, 0);
+  let daysLeftToBill = 0;
+  for (let i = 0; i < WAGE_DAYS; i++) {
+    if (!debitedDates.has(cursor.toISOString().slice(0, 10))) daysLeftToBill++;
+    cursor.setDate(cursor.getDate() + 1);
+  }
+
+  const updates = { [`${base}/description`]: `${playerName} Wages` };
+  if (daysLeftToBill > 0) {
+    const daily = newWage / WAGE_DAYS;
+    updates[`${base}/dailyAmount`] = daily;
+    updates[`${base}/totalCap`] = debited + daily * daysLeftToBill - 0.001; // same 0.001 guard as a new record
+  }
+  return updates;
+}
+
+// Renew ONE active contract. FREE: no fee, nothing is charged. The manager (or admin) may set any new
+// wage per season (> 0). That one number drives everything: the squad's wage totals, the wage budget
+// (calculated live from signed wages) and the daily wage deduction (retargeted above).
+// Cancelling the sheet never calls this.
+export async function renewContract(team, playerId, { name, wagePerSeason, by = "manager" } = {}) {
   try {
     const p = await loadPlayer(team, playerId);
     if (!p) return { ok: false, message: "Player not found." };
@@ -463,18 +497,21 @@ export async function renewContract(team, playerId, { name, by = "manager" } = {
     if (!isRegistered(p, now)) return { ok: false, message: "Only active contracts can be renewed." };
 
     const finalName = String(name ?? p.name).trim() || p.name;
-    const balance = await getTeamBalance(team);
-    if (balance < RENEWAL_FEE) return { ok: false, message: INSUFFICIENT_FUNDS_MESSAGE };
+    const newWage = wagePerSeason === undefined || wagePerSeason === null || wagePerSeason === ""
+      ? Number(p.wagePerSeason)
+      : Number(wagePerSeason);
+    if (!Number.isFinite(newWage) || newWage <= 0) return { ok: false, message: "Enter a wage per season greater than 0." };
 
-    const key = push(ref(db, txPath(team))).key;
     const base = `${squadPath(team)}/${playerId}`;
-    await update(ref(db), {
+    const updates = {
       [`${base}/name`]: finalName,
+      [`${base}/wagePerSeason`]: newWage,
       [`${base}/contract/expiresAt`]: now + CONTRACT_DAYS * DAY_MS,
       [`${base}/contract/renewals`]: (Number(p.contract.renewals) || 0) + 1,
-      [`${txPath(team)}/${key}`]: buildExpenseTx({ category: "Contract Renewal", source: finalName, amount: RENEWAL_FEE, sentBy: by }),
-    });
-    return { ok: true, message: "Contract renewed for 30 days.", balance: balance - RENEWAL_FEE };
+      ...(await wageRecordRenewalUpdates(team, playerId, newWage, finalName)),
+    };
+    await update(ref(db), updates);
+    return { ok: true, message: "Contract renewed for 30 days.", wagePerSeason: newWage, by };
   } catch (e) {
     console.error("renewContract failed:", e);
     return { ok: false, message: "Could not renew the contract: " + e.message };
@@ -494,8 +531,10 @@ export async function renewExpiring(team, { withinDays = REMINDER_DAYS, by = "ma
     const total = count * RENEWAL_FEE;
     if (count === 0) return { ok: true, count: 0, total: 0, message: "No contracts are about to expire." };
 
-    const balance = await getTeamBalance(team);
-    if (balance < total) return { ok: false, count, total, message: INSUFFICIENT_FUNDS_MESSAGE };
+    if (total > 0) {
+      const balance = await getTeamBalance(team);
+      if (balance < total) return { ok: false, count, total, message: INSUFFICIENT_FUNDS_MESSAGE };
+    }
 
     const updates = {};
     const newExpiry = now + CONTRACT_DAYS * DAY_MS;
@@ -503,10 +542,12 @@ export async function renewExpiring(team, { withinDays = REMINDER_DAYS, by = "ma
       updates[`${squadPath(team)}/${p.id}/contract/expiresAt`] = newExpiry;
       updates[`${squadPath(team)}/${p.id}/contract/renewals`] = (Number(p.contract.renewals) || 0) + 1;
     });
-    const names = due.map((p) => p.name);
-    const source = count <= 3 ? names.join(", ") : `${count} players`;
-    const key = push(ref(db, txPath(team))).key;
-    updates[`${txPath(team)}/${key}`] = buildExpenseTx({ category: "Contract Renewal", source, amount: total, sentBy: by });
+    if (total > 0) {
+      const names = due.map((p) => p.name);
+      const source = count <= 3 ? names.join(", ") : `${count} players`;
+      const key = push(ref(db, txPath(team))).key;
+      updates[`${txPath(team)}/${key}`] = buildExpenseTx({ category: "Contract Renewal", source, amount: total, sentBy: by });
+    }
     await update(ref(db), updates);
     return { ok: true, count, total, message: `Renewed ${count} contract${count === 1 ? "" : "s"} for 30 days.` };
   } catch (e) {
