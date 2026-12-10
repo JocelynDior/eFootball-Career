@@ -16,7 +16,9 @@ const TEXT_SCALE = 2;
 const fs = (rem) => `${rem * TEXT_SCALE}rem`;
 
 const DELETE_CONFIRM = "Are you sure you want to delete this player? This action can't be undone.";
-const RELEASE_CONFIRM = "Are you sure you want to release this player? He leaves the club and his wage payments stop, which frees wage budget straight away. The signing fee is not refunded and wages already paid stay paid. This action can't be undone.";
+const RELEASE_CONFIRM = "Are you sure you want to release this player? He leaves the club and joins the Free Agents list in the Transfer Market, where any club can sign him. His wage payments stop, which frees wage budget straight away. The signing fee is not refunded and wages already paid stay paid. This action can't be undone.";
+const RELEASE_CONFIRM_EXPIRED = "This player's contract has expired. Releasing him removes him from your squad and puts him on the Free Agents list in the Transfer Market. This action can't be undone.";
+const releaseConfirmLoanedIn = (from) => `Are you sure? The loan ends and he goes back to ${from || "his own club"}. This action can't be undone.`;
 
 const inputStyle = {
   width: "100%", padding: "22px 28px", background: "rgba(255,255,255,0.06)",
@@ -45,6 +47,17 @@ const fmtDate = (ts) => (ts ? new Date(Number(ts)).toLocaleDateString("en-GB", {
 const digits = (v, max) => String(v).replace(/[^0-9]/g, "").slice(0, max);
 
 const SIGNING_MONTHS = Math.round(SIGNING_CONTRACT_DAYS / 30);
+
+// A failed signing/registration explained with the numbers: what is needed, what there is and what is outstanding.
+const signedMoney = (n) => `${Number(n) < 0 ? "-" : ""}${money(Math.abs(Math.floor(Number(n) || 0)))}`;
+function failureText(res) {
+  const out = Math.ceil(Number(res?.outstanding) || 0);
+  if (!(out > 0)) return res?.message || "Something went wrong.";
+  if (res.kind === "fee") {
+    return `${res.message}\nSigning fee ${money(res.needed)} · Balance ${signedMoney(res.balance)} · Outstanding ${money(out)}`;
+  }
+  return `${res.message}\nWage ${money(res.needed)} · Remaining wage budget ${signedMoney(res.remaining)} · Outstanding ${money(out)}`;
+}
 
 function Row({ label, value }) {
   return (
@@ -165,7 +178,7 @@ export default function PlayerContractModal({ team, player = null, role = "reser
     try {
       // Same rule as signing, read fresh from the database. Nothing is saved if the wage does not fit.
       const fit = await checkWageBudgetFor(team, parsed.wagePerSeason, selfId);
-      if (!fit.ok) { setError(fit.message); setBusy(false); return; }
+      if (!fit.ok) { setError(failureText(fit)); setBusy(false); return; }
       const res = await persist();
       if (!res.ok) setError(res.message); else setView("notice");
     } catch (e) { setError("Save failed: " + e.message); }
@@ -177,7 +190,7 @@ export default function PlayerContractModal({ team, player = null, role = "reser
     setBusy(true); setError("");
     const res = await signContract(team, selfId, by);
     setBusy(false);
-    if (res.ok) onClose(); else setError(res.message);
+    if (res.ok) onClose(); else setError(failureText(res));
   }
 
   // Back to editing. Nothing is discarded: the form keeps every value and the player is already saved.
@@ -212,14 +225,23 @@ export default function PlayerContractModal({ team, player = null, role = "reser
     setBusy(false);
   }
 
-  // Release: only a signed player who is still at the club and not out on loan. Managers (their own
-  // players) and the admin can both do it. It is free.
-  const canRelease = !!existing && signed && !expired && !isLoanedOut;
+  // Release: any signed player (expired contracts too) who is not out on loan. Managers (their own players)
+  // and the admin can both do it. It is free. A released player joins the Free Agents list; a player on loan IN
+  // goes back to his own club instead.
+  const canRelease = !!existing && signed && !isLoanedOut;
+  const releaseBlockedReason = !existing || canRelease ? "" :
+    isLoanedOut ? `Release is blocked: he is on loan${existing.loanClub ? ` to ${existing.loanClub}` : ""} and can't be released until he returns.` :
+    "Release is blocked: only a signed player can be released. An unsigned player can be deleted instead.";
+  const deleteBlockedReason = !existing || canDelete ? "" :
+    isLoanedOut ? "Delete is blocked: he is out on loan." :
+    "Delete is blocked: only the admin can delete a signed player. Release him instead.";
+  const releaseConfirmText = isLoanedIn ? releaseConfirmLoanedIn(existing?.loanFrom) : expired ? RELEASE_CONFIRM_EXPIRED : RELEASE_CONFIRM;
+  const releaseWord = isLoanedIn ? "Return" : "Release";
   async function handleRelease() {
     if (!canRelease) return;
     setBusy(true); setError("");
     try {
-      const res = await releasePlayer(team, existing.id);
+      const res = await releasePlayer(team, existing.id, { by });
       if (res.ok) onClose(); else { setError(res.message); setConfirmingRelease(false); }
     } catch (e) { setError("Release failed: " + e.message); setConfirmingRelease(false); }
     setBusy(false);
@@ -229,7 +251,7 @@ export default function PlayerContractModal({ team, player = null, role = "reser
   const canRegister = !signed && !isLoanedOut && formComplete;
   const canRenew = active && !isLoanedOut;
   const canSave = !signed && !isLoanedOut;
-  const showGrid = !confirmingDelete && !confirmingRelease && (view === "form" || view === "review");
+  const showGrid = !confirmingDelete && !confirmingRelease && (view === "form" || view === "review" || view === "expired");
   const gridBtn = (bg, border, color, enabled) => ({
     ...btn(bg, border, color), flex: "none", minWidth: 0, width: "100%",
     opacity: enabled && !busy ? 1 : 0.35, cursor: enabled && !busy ? "pointer" : "not-allowed",
@@ -242,7 +264,7 @@ export default function PlayerContractModal({ team, player = null, role = "reser
 
   const title =
     confirmingDelete ? "DELETE PLAYER" :
-    confirmingRelease ? "RELEASE PLAYER" :
+    confirmingRelease ? (isLoanedIn ? "RETURN PLAYER" : "RELEASE PLAYER") :
     view === "notice" ? "REGISTER PLAYER" :
     view === "renew" ? "RENEW CONTRACT" :
     view === "expired" ? "CONTRACT EXPIRED" :
@@ -273,7 +295,7 @@ export default function PlayerContractModal({ team, player = null, role = "reser
         {/* ───────── RELEASE CONFIRMATION ───────── */}
         {confirmingRelease && (
           <div style={{ background: "rgba(255,170,0,0.1)", border: "1px solid rgba(255,170,0,0.45)", borderRadius: "16px", padding: "28px", color: "#ffb84d", fontSize: fs(2), lineHeight: 1.5, marginBottom: "20px" }}>
-            {RELEASE_CONFIRM}
+            {releaseConfirmText}
             {existing?.name ? <div style={{ color: "rgba(255,255,255,0.6)", fontSize: fs(1.6), marginTop: "10px" }}>{existing.name}</div> : null}
           </div>
         )}
@@ -338,6 +360,12 @@ export default function PlayerContractModal({ team, player = null, role = "reser
               {wageFit && (
                 <div style={{ color: "rgba(255,255,255,0.65)", fontSize: fs(1.5), marginTop: "12px" }}>
                   Remaining wage budget: {wageFit.remaining < 0 ? "-" : ""}{money(Math.abs(Math.floor(wageFit.remaining)))}
+                  {!wageFit.ok && parsed.wagePerSeason > 0 && (
+                    <div style={{ color: "#ff6b6b", marginTop: "6px" }}>Outstanding wage budget: {money(Math.ceil(parsed.wagePerSeason - wageFit.remaining))}</div>
+                  )}
+                  {balance !== null && balance < FIRST_SIGNING_FEE && (
+                    <div style={{ color: "#ff6b6b", marginTop: "6px" }}>Outstanding for the signing fee: {money(Math.ceil(FIRST_SIGNING_FEE - balance))}</div>
+                  )}
                 </div>
               )}
             </div>
@@ -408,17 +436,23 @@ export default function PlayerContractModal({ team, player = null, role = "reser
           </div>
         )}
 
-        {error && <div style={{ color: "#ff6b6b", fontSize: fs(1.7), marginBottom: "16px", padding: "12px 16px", background: "rgba(255,0,0,0.1)", borderRadius: "10px" }}>{error}</div>}
+        {error && <div style={{ color: "#ff6b6b", fontSize: fs(1.7), marginBottom: "16px", padding: "12px 16px", background: "rgba(255,0,0,0.1)", borderRadius: "10px", whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{error}</div>}
 
         {/* ───────── BUTTONS ───────── */}
         {showGrid && (
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
             <button onClick={handleRegister} disabled={busy || !canRegister} style={gridBtn("#FF1493", "#FF1493", "#fff", canRegister)}>📝 Register</button>
             <button onClick={() => { setRenewName(existing.name || ""); setRenewWage(Number(existing.wagePerSeason) > 0 ? String(existing.wagePerSeason) : ""); setView("renew"); setError(""); }} disabled={busy || !canRenew} style={gridBtn("#FF1493", "#FF1493", "#fff", canRenew)}>🔄 Renew</button>
-            <button onClick={() => { setConfirmingRelease(true); setError(""); }} disabled={busy || !canRelease} style={gridBtn("rgba(255,170,0,0.15)", "rgba(255,170,0,0.45)", "#ffb84d", canRelease)}>🚪 Release</button>
+            <button onClick={() => { setConfirmingRelease(true); setError(""); }} disabled={busy || !canRelease} style={gridBtn("rgba(255,170,0,0.15)", "rgba(255,170,0,0.45)", "#ffb84d", canRelease)}>{isLoanedIn ? "🔁 Return" : "🚪 Release"}</button>
             <button onClick={() => { setConfirmingDelete(true); setError(""); }} disabled={busy || !canDelete} style={gridBtn("rgba(255,50,50,0.15)", "rgba(255,50,50,0.4)", "#ff6b6b", canDelete)}>🗑️ Delete</button>
             <button onClick={handleSave} disabled={busy || !canSave} style={gridBtn(greyBg[0], greyBg[1], "#fff", canSave)}>{busy ? "Working..." : "💾 Save"}</button>
             <button onClick={onClose} disabled={busy} style={gridBtn("rgba(255,255,255,0.06)", "rgba(255,255,255,0.1)", "#fff", true)}>Cancel</button>
+          </div>
+        )}
+        {showGrid && (releaseBlockedReason || deleteBlockedReason) && (
+          <div style={{ color: "rgba(255,255,255,0.55)", fontSize: fs(1.4), lineHeight: 1.5, marginTop: "14px", overflowWrap: "anywhere" }}>
+            {releaseBlockedReason && <div>{releaseBlockedReason}</div>}
+            {deleteBlockedReason && <div>{deleteBlockedReason}</div>}
           </div>
         )}
 
@@ -432,7 +466,7 @@ export default function PlayerContractModal({ team, player = null, role = "reser
 
           {confirmingRelease && (
             <>
-              <button onClick={handleRelease} disabled={busy} style={{ ...btn("rgba(255,170,0,0.2)", "rgba(255,170,0,0.55)", "#ffb84d"), opacity: busy ? 0.6 : 1 }}>{busy ? "Releasing..." : "🚪 Yes, Release"}</button>
+              <button onClick={handleRelease} disabled={busy} style={{ ...btn("rgba(255,170,0,0.2)", "rgba(255,170,0,0.55)", "#ffb84d"), opacity: busy ? 0.6 : 1 }}>{busy ? "Working..." : isLoanedIn ? "🔁 Yes, Return" : "🚪 Yes, Release"}</button>
               <button onClick={() => setConfirmingRelease(false)} disabled={busy} style={btn("rgba(255,255,255,0.1)", "rgba(255,255,255,0.2)")}>Cancel</button>
             </>
           )}
