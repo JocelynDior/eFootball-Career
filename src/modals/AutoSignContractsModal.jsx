@@ -81,6 +81,9 @@ export default function AutoSignContractsModal({ team, allPlayers = [], unsigned
   const totals = previewTotals(preview);
   const fees = totals.count * FIRST_SIGNING_FEE;
   const remaining = remainingWageBudget(balance - fees, allPlayers);
+  // "Outstanding" = how much money is missing for the signing to go through (0 when it fits).
+  const feesOutstanding = Math.max(0, Math.ceil(fees - balance));
+  const wagesOutstanding = Math.max(0, Math.ceil(totals.wages - remaining));
   const playerRows = preview.filter((r) => r.playerId);
   const notReady = playerRows.filter((r) => r.status !== "ready");
   const canConfirm = !busy && !result?.ok && totals.count > 0 && (!REQUIRE_ALL_PLAYERS || notReady.length === 0);
@@ -195,6 +198,8 @@ export default function AutoSignContractsModal({ team, allPlayers = [], unsigned
                     { label: "Total wages per season", value: money(totals.wages) },
                     { label: `Signing fees (${totals.count} × ${money(FIRST_SIGNING_FEE)})`, value: money(fees), color: balance < fees ? "#ff6b6b" : undefined },
                     { label: "Remaining wage budget after fees", value: `${remaining < 0 ? "-" : ""}${money(Math.abs(Math.floor(remaining)))}`, color: totals.wages > remaining ? "#ff6b6b" : undefined },
+                    ...(feesOutstanding > 0 ? [{ label: "Outstanding for the signing fees", value: money(feesOutstanding), color: "#ff6b6b" }] : []),
+                    ...(wagesOutstanding > 0 ? [{ label: "Outstanding wage budget", value: money(wagesOutstanding), color: "#ff6b6b" }] : []),
                   ].map((x) => (
                     <div key={x.label} style={{ display: "flex", justifyContent: "space-between", gap: "16px", padding: "14px 0", borderBottom: "1px solid rgba(255,255,255,0.07)" }}>
                       <span style={{ color: "rgba(255,255,255,0.55)" }}>{x.label}</span>
@@ -217,8 +222,8 @@ export default function AutoSignContractsModal({ team, allPlayers = [], unsigned
         {result && !result.ok && (
           <div style={{ color: "#ff6b6b", fontSize: "1.7rem", marginBottom: "16px", padding: "14px 18px", background: "rgba(255,0,0,0.1)", borderRadius: "10px" }}>
             <div style={{ fontWeight: 700 }}>{result.message}</div>
-            {result.check === "fees" && <div style={{ fontSize: "1.4rem", marginTop: "6px" }}>Fees {money(result.fees)} · Balance {money(result.balance)}. Nothing was signed.</div>}
-            {result.check === "wages" && <div style={{ fontSize: "1.4rem", marginTop: "6px" }}>Wages {money(result.needed)} · Remaining wage budget after fees {money(Math.max(0, Math.floor(result.remaining)))}. Nothing was signed.</div>}
+            {result.check === "fees" && <div style={{ fontSize: "1.4rem", marginTop: "6px" }}>Fees {money(result.fees)} · Balance {money(result.balance)} · Outstanding {money(result.outstanding ?? Math.max(0, Math.ceil(result.fees - result.balance)))}. Nothing was signed.</div>}
+            {result.check === "wages" && <div style={{ fontSize: "1.4rem", marginTop: "6px" }}>Wages {money(result.needed)} · Remaining wage budget after fees {money(Math.max(0, Math.floor(result.remaining)))} · Outstanding {money(result.outstanding ?? Math.max(0, Math.ceil(result.needed - result.remaining)))}. Nothing was signed.</div>}
             {result.check === "rows" && (result.problems || []).map((p, i) => <div key={i} style={{ fontSize: "1.4rem", marginTop: "6px" }}>{p.name}: {p.reason}</div>)}
           </div>
         )}
