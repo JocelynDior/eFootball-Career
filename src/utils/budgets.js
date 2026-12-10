@@ -4,7 +4,7 @@
 //   Balance          = income − expense (the club's finance transactions, can be negative)
 //   Transfer budget  = 70% of the balance  (buying, loans, auction bids)
 //   Wage budget      = 30% of the balance  (the wages of the whole squad)
-//   Remaining wage   = wage budget − the wages of every signed player
+//   Remaining wage   = wage budget − the wages of every signed player (players on loan IN cost no wages)
 //
 // Nothing here is stored. Everything is calculated live from the balance and the
 // squad, so it can never go out of date. Pure functions (no database calls), so any
@@ -38,8 +38,10 @@ export function wageBudget(balance) {
 }
 
 // Wages per season of every signed player.
+// A player on loan IN costs this club no wages (his own club pays them), so he is left out.
+// A player on loan OUT still counts: his club still owes his wages.
 export function signedWages(players, now = Date.now()) {
-  return (players || []).filter((p) => isSignedPlayer(p, now)).reduce((sum, p) => sum + num(p.wagePerSeason), 0);
+  return (players || []).filter((p) => isSignedPlayer(p, now) && p.loanStatus !== "in").reduce((sum, p) => sum + num(p.wagePerSeason), 0);
 }
 
 // Wage budget minus signed wages. Can be negative (the club is over its wage budget).
