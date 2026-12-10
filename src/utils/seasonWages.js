@@ -13,6 +13,7 @@
 // signed before daily wages existed, players whose contract was renewed (the daily
 // record covers the first 90 days only) and players who arrived from another club by a
 // transfer (the daily record belongs to the club that signed them).
+// Players on loan IN are never charged: their own club pays their wages. Players on loan OUT still are.
 // ─────────────────────────────────────────────────────────────────────────
 import { db, PATHS } from "../firebase";
 import { ref, get, set, update, remove, onValue, runTransaction } from "firebase/database";
@@ -43,7 +44,7 @@ function onDailyWage(p, team) {
 
 function squadWages(players, now, team) {
   return players
-    .filter((p) => isRegistered(p, now) && !onDailyWage(p, team))
+    .filter((p) => isRegistered(p, now) && p.loanStatus !== "in" && !onDailyWage(p, team))
     .reduce((sum, p) => sum + (Number(p.wagePerSeason) || 0), 0);
 }
 
