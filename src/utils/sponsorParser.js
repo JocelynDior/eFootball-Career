@@ -49,6 +49,8 @@ const PER_SEASON_RE = /\s*\(?\s*(?:per|a|\/)\s*(?:season|year)\s*\)?\s*$/i;
 function cleanLine(raw) {
   return String(raw)
     .replace(/\*\*|__|`/g, "")            // markdown bold / code ticks
+    .replace(/\\([\\\-*_`.:|()])/g, "$1")  // markdown escapes like \- or \.
+    .replace(/(?:\s*\\)+\s*$/, "")          // trailing "\" (markdown line break) that ChatGPT adds
     .replace(/^\s*[-*•]\s+/, "")          // bullet
     .trim();
 }
