@@ -16,13 +16,17 @@
 // Signing many players at once (Auto Sign Contracts) is signContractsBulk: all or nothing,
 // one single write, the wage budget measured AFTER the signing fees come off the balance.
 //
-// Releasing a signed player (releasePlayer): he leaves the squad and his daily wage record stops, which
-// frees wage budget straight away. Free: the signing fee is not refunded, wages already paid stay paid.
+// Releasing a signed player (releasePlayer): he leaves the squad, his daily wage record stops (which frees
+// wage budget straight away) and he is listed as a FREE AGENT at career_transfers/freeAgents/{playerId}, all in
+// ONE write. Free: the signing fee is not refunded, wages already paid stay paid. A player on loan IN is not
+// released but sent back to his own club; a player on loan OUT can't be released.
+// Signing a free agent (signFreeAgent): free of any fee, only his wage is paid. He joins the squad with the
+// contract signed and registered on the spot (daily wage record included).
 //
 // Everything derived (complete / registered / expired / days left / totals) is
 // CALCULATED from those fields and never stored.
 // ─────────────────────────────────────────────────────────────────────────
-import { db } from "../firebase";
+import { db, PATHS } from "../firebase";
 import { ref, get, set, update, remove, push, runTransaction } from "firebase/database";
 import { checkWageFits, remainingWageBudget } from "./budgets";
 
@@ -48,6 +52,9 @@ export const SQUAD_ROLES = [
   { id: "starter", label: "Starter" },
   { id: "rotation", label: "Rotation Player" },
 ];
+
+// Released players wait here until a club signs them (Transfer Market -> Free Agents).
+export const FREE_AGENTS_PATH = `${PATHS.transfers}/freeAgents`;
 
 export const INSUFFICIENT_FUNDS_MESSAGE = "Declined Due To Insufficient Funds";
 export const INSUFFICIENT_WAGE_BUDGET_MESSAGE = "Insufficient Wage Budget, Sell/Release Some Players";
@@ -119,10 +126,12 @@ export function squadCounts(players, now = Date.now()) {
 }
 
 // Total wages per season and total value, from signed, unexpired contracts only.
+// A player on loan IN costs the club no wages (his own club pays them), so he is left out of the wage total.
+// A player on loan OUT still counts: his club still owes his wages.
 export function squadTotals(players, now = Date.now()) {
   const reg = (players || []).filter((p) => isRegistered(p, now));
   return {
-    wagesPerSeason: reg.reduce((s, p) => s + (Number(p.wagePerSeason) || 0), 0),
+    wagesPerSeason: reg.filter((p) => p.loanStatus !== "in").reduce((s, p) => s + (Number(p.wagePerSeason) || 0), 0),
     value: reg.reduce((s, p) => s + (Number(p.value) || 0), 0),
     registeredCount: reg.length,
   };
@@ -181,7 +190,10 @@ export async function getWageBudgetInfo(team) {
 // Used by signing and by the Register button.
 export async function checkWageBudgetFor(team, wage, playerId = null, { feeToCharge = FIRST_SIGNING_FEE } = {}) {
   const { balance, players } = await getWageBudgetInfo(team);
-  return checkWageFits(balance - feeToCharge, players, wage, { excludePlayerId: playerId });
+  const fit = checkWageFits(balance - feeToCharge, players, wage, { excludePlayerId: playerId });
+  if (fit.ok) return fit;
+  // "outstanding" = how much more wage budget the club would need for this wage to fit.
+  return { ...fit, kind: "wage", needed: Number(wage) || 0, outstanding: Math.max(0, Math.ceil((Number(wage) || 0) - fit.remaining)) };
 }
 
 // Builds a transaction in the existing shape.
@@ -279,14 +291,16 @@ export async function signContract(team, playerId, by = "manager") {
     // 1) The fee: DECLINED if the balance can't cover it.
     if (FIRST_SIGNING_FEE > 0) {
       const balance = await getTeamBalance(team);
-      if (balance < FIRST_SIGNING_FEE) return { ok: false, message: INSUFFICIENT_FUNDS_MESSAGE, balance };
+      if (balance < FIRST_SIGNING_FEE) {
+        return { ok: false, message: INSUFFICIENT_FUNDS_MESSAGE, kind: "fee", balance, needed: FIRST_SIGNING_FEE, outstanding: Math.ceil(FIRST_SIGNING_FEE - balance) };
+      }
     }
 
     // 2) Wage budget, measured after the fee comes off the balance: the player's wage must fit in
     // what is left of 30% of that balance after the wages of every signed player.
     // Checked before anything is charged or written.
     const fit = await checkWageBudgetFor(team, p.wagePerSeason, playerId);
-    if (!fit.ok) return { ok: false, message: fit.message, remaining: fit.remaining };
+    if (!fit.ok) return { ok: false, message: fit.message, kind: "wage", remaining: fit.remaining, needed: fit.needed, outstanding: fit.outstanding };
 
     const now = Date.now();
     const contractRef = ref(db, `${squadPath(team)}/${playerId}/contract`);
@@ -366,13 +380,13 @@ export async function signContractsBulk(team, entries, by = "manager") {
 
     // 2) Fees against the balance
     const fees = list.length * FIRST_SIGNING_FEE;
-    if (balance < fees) return { ok: false, check: "fees", message: INSUFFICIENT_FUNDS_MESSAGE, balance, fees };
+    if (balance < fees) return { ok: false, check: "fees", message: INSUFFICIENT_FUNDS_MESSAGE, balance, fees, outstanding: Math.ceil(fees - balance) };
 
     // 3) Wages against the wage budget, measured after the fees
     const others = players.filter((p) => !entryIds.has(p.id));
     const remaining = remainingWageBudget(balance - fees, others, now);
     const needed = list.reduce((sum, e) => sum + Number(e.wagePerSeason), 0);
-    if (needed > remaining) return { ok: false, check: "wages", message: INSUFFICIENT_WAGE_BUDGET_MESSAGE, remaining, needed, balance, fees };
+    if (needed > remaining) return { ok: false, check: "wages", message: INSUFFICIENT_WAGE_BUDGET_MESSAGE, remaining, needed, balance, fees, outstanding: Math.ceil(needed - remaining) };
 
     // One single write signs everyone.
     const writes = {};
@@ -433,22 +447,167 @@ export async function deletePlayer(team, playerId) {
   }
 }
 
-// RELEASE a signed player. He is simply removed from the squad and his daily wage record stops, so
-// the wage budget is freed straight away. It costs nothing: the signing fee is not refunded and the
-// wages already paid stay paid. Managers can release their own signed players, and so can the admin.
-// Only signed players can be released (an unsigned player is deleted instead), and a player who is
-// out on loan can't be.
-export async function releasePlayer(team, playerId) {
+// RELEASE a signed player. ONE atomic write: he leaves the squad, his daily wage record stops (the wage budget is
+// freed straight away) and he is listed as a free agent at FREE_AGENTS_PATH/{playerId}, so he can never vanish
+// without appearing there. It costs nothing: the signing fee is not refunded and wages already paid stay paid.
+// Managers can release their own signed players, and so can the admin. Expired players can be released too.
+//  • An unsigned player can't be released (he is deleted instead).
+//  • A player out on loan can't be released (he is at another club).
+//  • A player on loan IN is not a free agent: the loan ends and he goes back to his own club.
+export async function releasePlayer(team, playerId, { by = "manager" } = {}) {
   try {
     if (!playerId) return { ok: false, message: "Player not found." };
     const p = await loadPlayer(team, playerId);
     if (!p) return { ok: false, message: "Player not found." };
-    if (!p.contract?.signedAt) return { ok: false, message: "Only a signed player can be released." };
-    if (p.loanStatus === "out") return { ok: false, message: "This player is on loan and can't be released." };
-    return await removeFromSquad(team, playerId, { gerund: "releasing", done: "Player released." });
+    if (!p.contract?.signedAt) return { ok: false, message: "Only a signed player can be released. An unsigned player is deleted instead." };
+    if (p.loanStatus === "out") return { ok: false, message: `This player is on loan${p.loanClub ? ` to ${p.loanClub}` : ""} and can't be released until he returns.` };
+
+    const now = Date.now();
+    const updates = { [`${squadPath(team)}/${playerId}`]: null };
+
+    // Stop his daily wage record (only if one is running; never create a partial record).
+    try {
+      const wagePath = `${recurringPath(team)}/${wageRecordKey(playerId)}`;
+      const wageSnap = await get(ref(db, wagePath));
+      const status = wageSnap.val()?.status;
+      if (wageSnap.exists() && status !== "completed" && status !== "cancelled") {
+        updates[`${wagePath}/status`] = "cancelled";
+        updates[`${wagePath}/cancelledAt`] = now;
+      }
+    } catch (e) {
+      console.error("Could not read the wage record for", playerId, e); // Team Management also cancels it later
+    }
+
+    let message;
+    if (p.loanStatus === "in") {
+      // Loan ends: the lender's own copy (marked "out") becomes a normal squad player again.
+      const lender = p.loanFrom;
+      if (lender) {
+        const lenderSnap = await get(ref(db, squadPath(lender)));
+        const hit = Object.entries(lenderSnap.val() || {}).find(([, v]) => v?.loanStatus === "out" && v?.loanClub === team && v?.name === p.name);
+        if (hit) {
+          updates[`${squadPath(lender)}/${hit[0]}/loanStatus`] = null;
+          updates[`${squadPath(lender)}/${hit[0]}/loanClub`] = null;
+        }
+      }
+      message = `${p.name || "The player"} went back to ${lender || "his club"}.`;
+    } else {
+      // Everything about the player travels with him, except his contract and his place in this squad.
+      const { contract, role, slotIndex, squadRole, loanStatus, loanClub, loanFrom, id, ...profile } = p;
+      updates[`${FREE_AGENTS_PATH}/${playerId}`] = {
+        ...profile,
+        wagePerSeason: Number(p.wagePerSeason) || 0, // the admin can change wage and value on the Free Agents tab
+        value: Number(p.value) || 0,
+        formerClub: team,
+        releasedAt: now,
+        releasedBy: by === "admin" ? "admin" : "manager",
+        reason: isExpired(p, now) ? "expired" : "released",
+      };
+      message = "Player released. He is now a free agent.";
+    }
+
+    await update(ref(db), updates);
+
+    const check = await get(ref(db, `${squadPath(team)}/${playerId}`));
+    if (check.exists()) return { ok: false, message: "The player is still in the squad after releasing. Check your permissions and try again." };
+    return { ok: true, message };
   } catch (e) {
     console.error("releasePlayer failed:", e);
     return { ok: false, message: "Could not release the player: " + e.message };
+  }
+}
+
+// A squad number for a free agent who joins `players`: his old number if it is free, otherwise the lowest free one.
+export function suggestSquadNumber(players, preferred = 0, now = Date.now()) {
+  const used = new Set(activePlayers(players, now).map((p) => Number(p.squadNumber)).filter((n) => n > 0));
+  const pref = Number(preferred);
+  if (Number.isInteger(pref) && pref >= 1 && pref <= 99 && !used.has(pref)) return pref;
+  for (let n = 1; n <= 99; n++) if (!used.has(n)) return n;
+  return 0;
+}
+
+// The first empty place for a new arrival: a Reserve spot, else the first empty Bench slot, else the first empty
+// Starting XI slot. Returns { role, slotIndex } or null when the squad has no room.
+function firstFreeSlot(players, now = Date.now()) {
+  const active = activePlayers(players, now);
+  const reserves = active.filter((p) => p.role === "reserve");
+  if (reserves.length < RESERVE_MAX) {
+    const maxSlot = reserves.reduce((m, p) => Math.max(m, Number(p.slotIndex) || 0), -1);
+    return { role: "reserve", slotIndex: maxSlot + 1 };
+  }
+  for (const [role, count] of [["bench", BENCH_COUNT], ["starting", STARTING_COUNT]]) {
+    const taken = new Set(active.filter((p) => p.role === role).map((p) => Number(p.slotIndex)));
+    for (let i = 0; i < count; i++) if (!taken.has(i)) return { role, slotIndex: i };
+  }
+  return null;
+}
+
+// SIGN a free agent. No signing fee, only his wage (set by the admin) is paid, as the usual daily wage record.
+// He joins the squad with the contract signed and registered on the spot. Checks (nothing is written if one fails):
+//   wage and value set by the admin · squad not full (SQUAD_MAX) · a free squad number · the wage fits the wage budget.
+// Two clubs tapping Sign at once: the free agent is claimed in a transaction, the first one gets him.
+// Returns { ok, message, playerId } or { ok:false, message, kind:"wage", needed, remaining, outstanding }.
+export async function signFreeAgent(team, freeAgentId, { squadNumber = null, by = "manager" } = {}) {
+  try {
+    if (!team) return { ok: false, message: "No club selected." };
+    if (!freeAgentId) return { ok: false, message: "Free agent not found." };
+    const faRef = ref(db, `${FREE_AGENTS_PATH}/${freeAgentId}`);
+    const fa = (await get(faRef)).val();
+    if (!fa) return { ok: false, message: "This player has already been signed or removed." };
+
+    const wage = Number(fa.wagePerSeason);
+    const value = Number(fa.value);
+    if (!(wage > 0) || !(value > 0)) return { ok: false, message: "The admin has not set this player's wage and value yet." };
+
+    const now = Date.now();
+    const { balance, players } = await getWageBudgetInfo(team);
+    if (activePlayers(players, now).length >= SQUAD_MAX) return { ok: false, message: `Your squad is full (${SQUAD_MAX} players).` };
+
+    const number = squadNumber === null || squadNumber === "" ? suggestSquadNumber(players, fa.squadNumber, now) : Number(squadNumber);
+    const numberCheck = checkSquadNumber(players, null, number, now);
+    if (!numberCheck.ok) return { ok: false, message: numberCheck.message };
+
+    const fit = checkWageFits(balance, players, wage, { now });
+    if (!fit.ok) {
+      return { ok: false, message: fit.message, kind: "wage", remaining: fit.remaining, needed: wage, outstanding: Math.max(0, Math.ceil(wage - fit.remaining)) };
+    }
+
+    const slot = firstFreeSlot(players, now);
+    if (!slot) return { ok: false, message: "There is no free place in your squad for him." };
+
+    // Claim him. Whoever sees him here at commit time gets him; everyone else sees nothing.
+    let claimed = null;
+    await runTransaction(faRef, (cur) => { claimed = cur; return null; });
+    if (!claimed) return { ok: false, message: "Someone else just signed this player." };
+
+    const restore = async () => { try { await set(faRef, claimed); } catch (e) { console.error("Could not restore the free agent", e); } };
+
+    try {
+      const { formerClub, releasedAt, releasedBy, reason, order, ...profile } = claimed;
+      const key = push(ref(db, squadPath(team))).key;
+      const writes = {
+        [`${squadPath(team)}/${key}`]: {
+          ...profile,
+          id: key,
+          role: slot.role,
+          slotIndex: slot.slotIndex,
+          squadNumber: number,
+          squadRole: "rotation",
+          wagePerSeason: Number(claimed.wagePerSeason) || wage,
+          value: Number(claimed.value) || value,
+          contract: buildNewContract(team, by, now),
+        },
+        [`${recurringPath(team)}/${wageRecordKey(key)}`]: buildWageRecord({ id: key, name: profile.name, wagePerSeason: Number(claimed.wagePerSeason) || wage }, now),
+      };
+      await update(ref(db), writes);
+      return { ok: true, message: `${profile.name || "The player"} signed. He joins your ${slot.role === "starting" ? "Starting XI" : slot.role === "bench" ? "Bench" : "Reserves"}.`, playerId: key };
+    } catch (e) {
+      await restore();
+      throw e;
+    }
+  } catch (e) {
+    console.error("signFreeAgent failed:", e);
+    return { ok: false, message: "Could not sign the player: " + e.message };
   }
 }
 
