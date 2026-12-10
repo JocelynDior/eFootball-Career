@@ -11,6 +11,7 @@ import PlayerPopupModal from "../modals/PlayerPopupModal";
 import AddPlayerModal from "../modals/AddPlayerModal";
 import BuySellModal from "../modals/BuySell";
 import AuctionBidModal from "../modals/AuctionBidModal";
+import FreeAgentModal from "../modals/FreeAgentModal";
 import { getClubColors } from "../utils/groq";
 import { getTeamBalance } from "../utils/squadContracts";
 import { checkTransferFits } from "../utils/budgets";
@@ -18,14 +19,14 @@ import { checkTransferFits } from "../utils/budgets";
 // ── Tab definitions ──────────────────────────────────────────────────────────
 const MANAGER_TABS = [
   { id: "topTargets",   label: "TOP SIGNINGS" },
-  { id: "signings",     label: "SIGNINGS" },
+  { id: "freeAgents",   label: "FREE AGENTS" },
   { id: "auction",      label: "AUCTION" },
   { id: "negotiations", label: "NEGOTIATIONS" },
 ];
 
 const ADMIN_TABS = [
   { id: "topTargets",   label: "TOP SIGNINGS" },
-  { id: "signings",     label: "SIGNINGS" },
+  { id: "freeAgents",   label: "FREE AGENTS" },
   { id: "auction",      label: "AUCTION" },
   { id: "negotiations", label: "NEGOTIATIONS" },
 ];
@@ -335,6 +336,35 @@ function AuctionGridCard({ player, onClick, bidCount }) {
         {isClosed && (
           <div style={{ color: "#00ff88", fontWeight: 700, fontSize: "0.9rem" }}>🏆 Auction Closed</div>
         )}
+      </div>
+    </div>
+  );
+}
+
+// ── Free agent card (same look as the auction card: a shirt, the name below) ─
+function FreeAgentGridCard({ player, onClick }) {
+  const priced = Number(player.wagePerSeason) > 0 && Number(player.value) > 0;
+  return (
+    <div style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,20,147,0.18)", borderRadius: "20px", overflow: "hidden", cursor: "pointer", transition: "all 0.25s", display: "flex", flexDirection: "column" }}
+      onClick={onClick}
+      onMouseOver={e => { e.currentTarget.style.background = "rgba(255,20,147,0.08)"; e.currentTarget.style.transform = "translateY(-4px)"; }}
+      onMouseOut={e => { e.currentTarget.style.background = "rgba(255,255,255,0.04)"; e.currentTarget.style.transform = "translateY(0)"; }}
+    >
+      <div style={{ width: "100%", aspectRatio: "1/1", background: "rgba(0,0,0,0.3)", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden", position: "relative" }}>
+        {player.imageUrl ? (
+          <img src={player.imageUrl} alt={player.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+        ) : (
+          <div style={{ width: "70%", height: "70%" }}>
+            <ShirtSVG clubName={player.formerClub} playerName={player.name} squadNumber={player.squadNumber} />
+          </div>
+        )}
+        <div style={{ position: "absolute", top: "10px", left: "10px", background: "rgba(255,20,147,0.9)", borderRadius: "8px", padding: "4px 10px", color: "#fff", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.4rem", letterSpacing: "2px" }}>
+          FREE
+        </div>
+      </div>
+      <div style={{ padding: "16px", flex: 1, display: "flex", flexDirection: "column", gap: "8px" }}>
+        <div style={{ color: "#fff", fontWeight: 800, fontSize: "2.2rem", lineHeight: 1.2 }}>{player.name}</div>
+        {!priced && <div style={{ color: "rgba(255,255,255,0.4)", fontSize: "1rem" }}>Waiting for the admin to set wage and value</div>}
       </div>
     </div>
   );
@@ -1030,7 +1060,7 @@ export default function TransferMarketPage() {
   const TABS = isAdmin ? ADMIN_TABS : MANAGER_TABS;
   const [tab, setTab] = useState(isAdmin ? ADMIN_DEFAULT_TAB : MANAGER_DEFAULT_TAB);
 
-  const [playersLoaded, setPlayersLoaded] = useState({ topTargets: false, signings: false, auction: false });
+  const [playersLoaded, setPlayersLoaded] = useState({ topTargets: false, freeAgents: false, auction: false });
   const [negsLoaded, setNegsLoaded] = useState(false);
 
   const [players, setPlayers]           = useState({});
@@ -1063,13 +1093,15 @@ export default function TransferMarketPage() {
   const [auctionRequests, setAuctionRequests]   = useState([]);
   const [showRequestAuction, setShowRequestAuction] = useState(false);
   const [viewingContract, setViewingContract] = useState(null);
+  const [selectedFreeAgent, setSelectedFreeAgent] = useState(null);
+  const [freeAgentSearch, setFreeAgentSearch] = useState("");
 
   // Admin close-all auctions state
   const [closingAllAuctions, setClosingAllAuctions] = useState(false);
   const [closeAllMsg, setCloseAllMsg] = useState("");
 
   useEffect(() => {
-    const playerTabs = ["topTargets", "signings", "auction"];
+    const playerTabs = ["topTargets", "freeAgents", "auction"];
     const unsubs = playerTabs.map(t =>
       onValue(ref(db, `${PATHS.transfers}/${t}`), snap => {
         const data = snap.val();
@@ -1207,8 +1239,6 @@ export default function TransferMarketPage() {
   }
 
   const allAcceptedSignings = negotiations.filter(n => n.status === "accepted");
-  const signingsClubOptions = extractClubs(allAcceptedSignings);
-  const filteredSignings    = applySort(applyFilters(allAcceptedSignings), sortBy);
 
   // Top Targets search → most recent signing that matches the typed name, so the
   // manager can see which club currently has that player before sending an offer.
@@ -1235,12 +1265,15 @@ export default function TransferMarketPage() {
     return bv - av;
   });
 
+  // Free agents: the most recently released come first.
+  const freeAgentList = [...(players.freeAgents || [])].sort((a, b) => (Number(b.releasedAt) || 0) - (Number(a.releasedAt) || 0));
+
   const visiblePlayers    = currentTabPlayers.slice(0, visibleCount);
   const hasMore           = currentTabPlayers.length > visibleCount;
   const mergedIcons       = { ...teamIconsCache, ...teamIcons };
 
   async function handleDeletePlayer(playerId) {
-    if (!isAdmin || !tab || tab === "negotiations" || tab === "signings") return;
+    if (!isAdmin || !tab || tab === "negotiations") return;
     try { await remove(ref(db, `${PATHS.transfers}/${tab}/${playerId}`)); }
     catch (e) { console.error("Delete failed:", e); }
   }
@@ -1260,7 +1293,7 @@ export default function TransferMarketPage() {
     catch (e) { console.error("Reorder failed:", e); alert("Could not change the order: " + e.message); }
   }
 
-  const tabLoading = (tab === "negotiations" || tab === "signings") ? !negsLoaded : !playersLoaded[tab];
+  const tabLoading = tab === "negotiations" ? !negsLoaded : !playersLoaded[tab];
 
   function handleTabChange(nextTab) {
     setTab(nextTab);
@@ -1372,36 +1405,39 @@ export default function TransferMarketPage() {
         {tabLoading ? (
           <TabSpinner />
 
-        ) : tab === "signings" ? (
+        ) : tab === "freeAgents" ? (
           <div style={{ width: "100%" }}>
-            <FilterSortBar
-              filterName={filterName} setFilterName={setFilterName}
-              filterClub={filterClub} setFilterClub={setFilterClub}
-              filterTypes={filterTypes} setFilterTypes={setFilterTypes}
-              sortBy={sortBy} setSortBy={setSortBy}
-              clubOptions={signingsClubOptions}
-              showAuctionChip={false}
-            />
-            {filteredSignings.length === 0 ? (
-              <div style={{ textAlign: "center", padding: "80px 20px", color: "rgba(255,255,255,0.3)" }}>
-                <div style={{ fontSize: "4rem", marginBottom: "16px" }}>✍️</div>
-                <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "2rem", letterSpacing: "2px" }}>
-                  {allAcceptedSignings.length === 0 ? "No Signings Yet" : "No Results Match"}
-                </div>
-                <div style={{ fontSize: "1rem", marginTop: "10px" }}>
-                  {allAcceptedSignings.length === 0 ? "Accepted negotiations will appear here." : "Try adjusting your filters."}
-                </div>
-              </div>
-            ) : (
-              <>
-                <div style={{ marginBottom: "20px", color: "rgba(255,255,255,0.4)", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.2rem" }}>
-                  {filteredSignings.length} SIGNING{filteredSignings.length !== 1 ? "S" : ""} COMPLETED
-                </div>
-                {filteredSignings.map(offer => (
-                  <SigningCard key={offer.id} offer={offer} isAdmin={isAdmin} onViewContract={setViewingContract} />
+            <div style={{ marginBottom: "20px" }}>
+              <input
+                type="text"
+                placeholder="🔍 Search free agents by player name..."
+                value={freeAgentSearch}
+                onChange={e => setFreeAgentSearch(e.target.value)}
+                style={{
+                  width: "100%", boxSizing: "border-box",
+                  padding: "20px 28px",
+                  background: "rgba(255,255,255,0.06)",
+                  border: "1px solid rgba(255,20,147,0.35)",
+                  borderRadius: "14px",
+                  color: "#fff", fontFamily: "inherit",
+                  fontSize: "1.4rem", outline: "none",
+                }}
+              />
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: "20px" }}>
+              {freeAgentList
+                .filter(p => !freeAgentSearch || (p.name || "").toLowerCase().includes(freeAgentSearch.toLowerCase()))
+                .map(player => (
+                  <FreeAgentGridCard key={player.id} player={player} onClick={() => setSelectedFreeAgent(player)} />
                 ))}
-              </>
-            )}
+              {freeAgentList.length === 0 && (
+                <div style={{ gridColumn: "1/-1", textAlign: "center", padding: "80px 20px", color: "rgba(255,255,255,0.3)" }}>
+                  <div style={{ fontSize: "4rem", marginBottom: "16px" }}>🆓</div>
+                  <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "2rem", letterSpacing: "2px" }}>No Free Agents</div>
+                  <div style={{ fontSize: "1rem", marginTop: "10px" }}>Players released by a club will appear here.</div>
+                </div>
+              )}
+            </div>
           </div>
 
         ) : tab === "negotiations" ? (
@@ -1690,6 +1726,10 @@ export default function TransferMarketPage() {
 
       <Modal active={!!selectedAuction} onClose={() => { setSelectedAuction(null); setSelectedAuctionId(null); }} wide>
         {selectedAuction && <AuctionBidModal player={selectedAuction} playerId={selectedAuctionId} isAdmin={isAdmin} windowOpen={windowOpen} onClose={() => { setSelectedAuction(null); setSelectedAuctionId(null); }} />}
+      </Modal>
+
+      <Modal active={!!selectedFreeAgent} onClose={() => setSelectedFreeAgent(null)} wide>
+        {selectedFreeAgent && <FreeAgentModal key={selectedFreeAgent.id} player={selectedFreeAgent} isAdmin={isAdmin} manager={manager} onClose={() => setSelectedFreeAgent(null)} />}
       </Modal>
 
       <Modal active={showRequestAuction} onClose={() => setShowRequestAuction(false)} wide>
