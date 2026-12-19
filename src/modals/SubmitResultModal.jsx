@@ -862,7 +862,13 @@ export default function SubmitResultModal({ league, season, teams, onClose, prev
       const assistsData = assists.map(a => ({ player: a.player, assists: a.assists, team: myTeam }));
 
       setStatus("Uploading match image...");
-      const matchImageUrl = await uploadToImgBB(matchImage);
+      let matchImageUrl = "";
+      try {
+        matchImageUrl = await uploadToImgBB(matchImage);
+      } catch (imgErr) {
+        console.error("ImgBB upload failed, submitting without image:", imgErr);
+        setStatus("Image upload failed — submitting result without image...");
+      }
 
       if (isSecondNow && existingNow) {
         // ── SECOND MANAGER ───────────────────────────────────────────────────
