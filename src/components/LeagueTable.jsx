@@ -8,25 +8,28 @@ const PINK = "#FF1493";
 
 function FormCircle({ result }) {
   if (result === "W") return (
-    <div style={{ width: 28, height: 28, borderRadius: "50%", background: "#22c55e", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-      <span style={{ fontSize: "0.75rem", fontWeight: 900, color: "#fff" }}>W</span>
+    <div style={{ width: 56, height: 56, borderRadius: "50%", background: "#22c55e", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+      <span style={{ fontSize: "1.5rem", fontWeight: 900, color: "#fff" }}>W</span>
     </div>
   );
   if (result === "L") return (
-    <div style={{ width: 28, height: 28, borderRadius: "50%", background: "#ef4444", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-      <span style={{ fontSize: "0.75rem", fontWeight: 900, color: "#fff" }}>L</span>
+    <div style={{ width: 56, height: 56, borderRadius: "50%", background: "#ef4444", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+      <span style={{ fontSize: "1.5rem", fontWeight: 900, color: "#fff" }}>L</span>
     </div>
   );
   return (
-    <div style={{ width: 28, height: 28, borderRadius: "50%", background: "#6b7280", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-      <span style={{ fontSize: "0.9rem", fontWeight: 900, color: "#fff" }}>—</span>
+    <div style={{ width: 56, height: 56, borderRadius: "50%", background: "#6b7280", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+      <span style={{ fontSize: "1.8rem", fontWeight: 900, color: "#fff" }}>—</span>
     </div>
   );
 }
 
-const COL_W = 88;
+const COL_W = 120;      // stat column width (numbers are 2x bigger)
+const ICON = 112;       // club icon (2x of the old 56)
+const RANK_W = 80;      // rank column (2x of the old 40)
+const FORM_W = 340;     // "Last 5" column: 5 circles of 56 + gaps + padding
 
-function StatCell({ val, color, size = "2rem", bold = false }) {
+function StatCell({ val, color, size = "4rem", bold = false }) {
   return (
     <div style={{
       width: COL_W, minWidth: COL_W, maxWidth: COL_W,
@@ -46,7 +49,7 @@ function StatCell({ val, color, size = "2rem", bold = false }) {
 }
 
 // Fixed-width left column — wide enough for long names, never clips
-const LEFT_W = 360;
+const LEFT_W = 460;
 
 function TeamRow({ team, rank, onEdit, onDelete, iconUrl, form, zoneColor }) {
   const p   = team.p   ?? team.played ?? 0;
@@ -70,7 +73,7 @@ function TeamRow({ team, rank, onEdit, onDelete, iconUrl, form, zoneColor }) {
         borderLeft: `6px solid ${zoneColor || "transparent"}`,
         background: rowBg,
         transition: "background 0.15s",
-        minHeight: 90,
+        minHeight: 140,
         borderBottom: "1px solid rgba(255,255,255,0.07)",
       }}
       onMouseOver={e => e.currentTarget.style.background = "rgba(255,20,147,0.06)"}
@@ -90,20 +93,20 @@ function TeamRow({ team, rank, onEdit, onDelete, iconUrl, form, zoneColor }) {
         <span style={{
           color: zoneColor || "rgba(255,255,255,0.35)",
           fontFamily: "'Bebas Neue', sans-serif",
-          fontSize: "2.4rem",
-          width: 40, textAlign: "center", flexShrink: 0,
+          fontSize: "4.8rem",
+          width: RANK_W, textAlign: "center", flexShrink: 0,
         }}>
           {rank}
         </span>
 
         {/* Icon */}
-        <div style={{ width: 56, height: 56, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <div style={{ width: ICON, height: ICON, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
           {iconUrl
-            ? <img src={iconUrl} alt={team.name} style={{ width: 56, height: 56, objectFit: "contain" }}
+            ? <img src={iconUrl} alt={team.name} style={{ width: ICON, height: ICON, objectFit: "contain" }}
                 onError={e => { e.target.style.display = "none"; }} />
             : (
-              <div style={{ width: 56, height: 56, borderRadius: "50%", background: "rgba(255,255,255,0.08)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                <span style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "1rem", color: "#fff" }}>
+              <div style={{ width: ICON, height: ICON, borderRadius: "50%", background: "rgba(255,255,255,0.08)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <span style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "2rem", color: "#fff" }}>
                   {(team.name || "?").split(" ").map(w => w[0]).join("").slice(0, 3).toUpperCase()}
                 </span>
               </div>
@@ -143,19 +146,19 @@ function TeamRow({ team, rank, onEdit, onDelete, iconUrl, form, zoneColor }) {
       <StatCell val={gs}     color="rgba(255,255,255,0.7)" />
       <StatCell val={gc}     color="rgba(255,255,255,0.7)" />
       <StatCell val={gdStr}  color={gdColor} />
-      <StatCell val={pts}    color={PINK} size="2.6rem" bold />
+      <StatCell val={pts}    color={PINK} size="5.2rem" bold />
 
       {/* Last 5 */}
       <div style={{
-        minWidth: 170, width: 170,
+        minWidth: FORM_W, width: FORM_W,
         display: "flex", alignItems: "center", justifyContent: "center",
-        gap: 5, paddingLeft: 10, paddingRight: 10,
+        gap: 10, paddingLeft: 10, paddingRight: 10,
         borderRight: "1px solid rgba(255,255,255,0.08)",
         alignSelf: "stretch",
       }}>
         {form && form.length > 0
           ? form.slice(-5).map((r, i) => <FormCircle key={i} result={r} />)
-          : <span style={{ color: "rgba(255,255,255,0.2)", fontSize: "1rem" }}>—</span>
+          : <span style={{ color: "rgba(255,255,255,0.2)", fontSize: "2rem" }}>—</span>
         }
       </div>
 
@@ -256,7 +259,7 @@ export default function LeagueTable({ league, season, teams = [], onEdit, onDele
   return (
     <div style={{ background: "rgba(255,255,255,0.03)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)", border: "1px solid rgba(255,20,147,0.15)", borderRadius: 20, overflow: "hidden" }}>
       <div style={{ overflowX: "auto", WebkitOverflowScrolling: "touch" }}>
-        <div style={{ minWidth: 900 }}>
+        <div style={{ minWidth: LEFT_W + 3 + COL_W * 8 + FORM_W }}>
 
           {/* ── HEADER ── */}
           <div style={{ display: "flex", alignItems: "stretch", background: "rgba(255,20,147,0.08)", borderBottom: "2px solid rgba(255,255,255,0.18)" }}>
@@ -269,8 +272,8 @@ export default function LeagueTable({ league, season, teams = [], onEdit, onDele
               flexShrink: 0,
               boxSizing: "border-box",
             }}>
-              <span style={{ color: "rgba(255,20,147,0.7)", fontSize: "1.2rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: 1, width: 40, textAlign: "center" }}>#</span>
-              <span style={{ width: 56 }} />
+              <span style={{ color: "rgba(255,20,147,0.7)", fontSize: "1.2rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: 1, width: RANK_W, textAlign: "center" }}>#</span>
+              <span style={{ width: ICON }} />
               <span style={{ color: "rgba(255,20,147,0.7)", fontSize: "1.2rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: 1 }}>Club</span>
             </div>
 
@@ -291,7 +294,7 @@ export default function LeagueTable({ league, season, teams = [], onEdit, onDele
             ))}
 
             <div style={{
-              minWidth: 170, width: 170,
+              minWidth: FORM_W, width: FORM_W,
               textAlign: "center", color: "rgba(255,20,147,0.7)",
               fontSize: "1.2rem", fontWeight: 700,
               textTransform: "uppercase", letterSpacing: 1,
