@@ -7,6 +7,7 @@ export const LEAGUE_TOURNAMENT_NAMES = {
   seriea:         "serie a",
   bundesliga:     "bundesliga",
   ligue1:         "ligue 1",
+  fifa:           "fifa league",
   champions:      "champions league",
   europa:         "europa league",
   conference:     "conference league",
@@ -16,6 +17,7 @@ export const LEAGUE_TOURNAMENT_NAMES = {
   coppaitalia:    "coppa italia",
   dfbpokal:       "dfb pokal",
   coupesdefrance: "coupe de france",
+  fifacup:        "fifa cup",
 };
 
 // Falls back to the key with underscores turned into spaces (e.g. "premier_league")
