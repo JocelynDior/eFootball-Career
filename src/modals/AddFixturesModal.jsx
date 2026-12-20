@@ -9,15 +9,20 @@ const TOURNAMENT_LEAGUE_MAP = {
   "Serie A": "seriea",
   "Bundesliga": "bundesliga",
   "Ligue 1": "ligue1",
+  "FIFA League": "fifa",
   "Champions League": "champions",
   "Europa League": "europa",
   "Conference League": "conference",
   "Club World Cup": "clubworldcup",
   "Super Cup": "supercup",
   "Tokyo Pre Season": "tokyo",
+  "FIFA Cup": "fifacup",
+  "FIFA Super Cup": "fifasupercup",
 };
 
-const TOURNAMENT_OPTIONS = Object.keys(TOURNAMENT_LEAGUE_MAP);
+// French and German leagues stay in the map above but are hidden from the picker.
+const HIDDEN_TOURNAMENTS = new Set(["Bundesliga", "Ligue 1"]);
+const TOURNAMENT_OPTIONS = Object.keys(TOURNAMENT_LEAGUE_MAP).filter(t => !HIDDEN_TOURNAMENTS.has(t));
 
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
