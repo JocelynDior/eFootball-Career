@@ -119,6 +119,18 @@ export const LOCAL_TEAM_ICONS = {
   "Bayern Munich": "/images/teams/bundesliga/fc36c029-c9e0-42be-9954-bc2fa342aadc (1).png",
   "Bayern": "/images/teams/bundesliga/fc36c029-c9e0-42be-9954-bc2fa342aadc (1).png",
   "FC Bayern": "/images/teams/bundesliga/fc36c029-c9e0-42be-9954-bc2fa342aadc (1).png",
+  // FIFA League (new teams; the other FIFA League teams reuse their Bundesliga / Ligue 1 icons above)
+  "Galatasaray": "/images/teams/fifa/galatasaray.png",
+  "Galatasaray SK": "/images/teams/fifa/galatasaray.png",
+  "Sporting CP": "/images/teams/fifa/sporting-cp.png",
+  "Sporting": "/images/teams/fifa/sporting-cp.png",
+  "Sporting Lisbon": "/images/teams/fifa/sporting-cp.png",
+  "Sporting Clube de Portugal": "/images/teams/fifa/sporting-cp.png",
+  "FC Porto": "/images/teams/fifa/porto.png",
+  "Porto": "/images/teams/fifa/porto.png",
+  "Benfica": "/images/teams/fifa/benfica.png",
+  "SL Benfica": "/images/teams/fifa/benfica.png",
+  "Sport Lisboa e Benfica": "/images/teams/fifa/benfica.png",
 };
 
 // Build a lowercase-keyed lookup table for case-insensitive access
