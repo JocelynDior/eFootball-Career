@@ -29,6 +29,10 @@ import SupercopaPage from "./pages/SupercopaPage";
 import SupercoppaItalianaPage from "./pages/SupercoppaItalianaPage";
 import DFLSupercupPage from "./pages/DFLSupercupPage";
 import TropheeDesChampionsPage from "./pages/TropheeDesChampionsPage";
+import FifaLeaguePage from "./pages/FifaLeaguePage";
+import FifaCupPage from "./pages/FifaCupPage";
+import FifaSuperCupPage from "./pages/FifaSuperCupPage";
+import FifaIntercontinentalCupPage from "./pages/FifaIntercontinentalCupPage";
 import FACupPage from "./pages/FACupPage";
 import CopaDelReyPage from "./pages/CopaDelReyPage";
 import CoppaItaliaPage from "./pages/CoppaItaliaPage";
@@ -157,6 +161,7 @@ function AppInner() {
         <Route path="/serie-a"        element={<SerieAPage />} />
         <Route path="/bundesliga"     element={<BundesligaPage />} />
         <Route path="/ligue-1"        element={<Ligue1Page />} />
+        <Route path="/fifa-league"    element={<FifaLeaguePage />} />
 
         {/* ── Domestic Cups ── */}
         <Route path="/fa-cup"         element={<FACupPage />} />
@@ -164,6 +169,7 @@ function AppInner() {
         <Route path="/coppa-italia"   element={<CoppaItaliaPage />} />
         <Route path="/dfb-pokal"      element={<DFBPokalPage />} />
         <Route path="/coupe-de-france" element={<CoupeeDeFrancePage />} />
+        <Route path="/fifa-cup"       element={<FifaCupPage />} />
 
         {/* ── Domestic Super Cups ── */}
         <Route path="/community-shield"      element={<CommunityShieldPage />} />
@@ -171,6 +177,7 @@ function AppInner() {
         <Route path="/supercoppa-italiana"   element={<SupercoppaItalianaPage />} />
         <Route path="/dfl-supercup"          element={<DFLSupercupPage />} />
         <Route path="/trophee-des-champions" element={<TropheeDesChampionsPage />} />
+        <Route path="/fifa-super-cup" element={<FifaSuperCupPage />} />
 
         {/* ── European / Global ── */}
         <Route path="/champions-league" element={<ChampionsLeaguePage />} />
@@ -178,6 +185,7 @@ function AppInner() {
         <Route path="/conference-league" element={<ConferenceLeaguePage />} />
         <Route path="/club-world-cup"   element={<ClubWorldCupPage />} />
         <Route path="/super-cup"        element={<SuperCupPage />} />
+        <Route path="/fifa-intercontinental-cup" element={<FifaIntercontinentalCupPage />} />
 
         {/* ── Other Pages ── */}
         <Route path="/create-account"    element={<CreateAccountPage />} />
