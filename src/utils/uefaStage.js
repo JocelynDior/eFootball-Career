@@ -23,7 +23,7 @@ export const UEFA_STAGES = [
 
 // The five domestic cups share the knockout flow. They have NO league phase — only
 // Quarter Final → Final — so they are always in Knockout mode and have no table.
-export const CUP_LEAGUE_KEYS = new Set(["facup", "copadelrey", "coppaitalia", "dfbpokal", "coupesdefrance"]);
+export const CUP_LEAGUE_KEYS = new Set(["facup", "copadelrey", "coppaitalia", "dfbpokal", "coupesdefrance", "fifacup"]);
 export const isDomesticCup = (league) => CUP_LEAGUE_KEYS.has(league);
 
 export const CUP_STAGES_FALLBACK = [
