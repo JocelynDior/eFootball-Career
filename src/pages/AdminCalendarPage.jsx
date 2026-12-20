@@ -15,11 +15,14 @@ const MONTH_NAMES = [
   "July","August","September","October","November","December"
 ];
 
-const TOURNAMENT_OPTIONS = [
-  "Premier League","La Liga","Serie A","Bundesliga","Ligue 1",
+const ALL_TOURNAMENT_OPTIONS = [
+  "Premier League","La Liga","Serie A","Bundesliga","Ligue 1","FIFA League",
   "Champions League","Europa League","Conference League","Club World Cup","Super Cup","Tokyo Pre Season",
-  "FA Cup","Copa Del Rey","Coppa Italia","DFB Pokal","Coupe de France",
+  "FA Cup","Copa Del Rey","Coppa Italia","DFB Pokal","Coupe de France","FIFA Cup","FIFA Super Cup",
 ];
+// French and German tournaments are hidden from the picker (not removed): existing events keep working.
+const HIDDEN_TOURNAMENTS = new Set(["Bundesliga","Ligue 1","DFB Pokal","Coupe de France"]);
+const TOURNAMENT_OPTIONS = ALL_TOURNAMENT_OPTIONS.filter(t => !HIDDEN_TOURNAMENTS.has(t));
 
 function fmtYMD(y, m, d) {
   return `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
@@ -254,7 +257,7 @@ export default function AdminCalendarPage() {
     });
 
     // Also pull all teams from every league table so TeamPicker is complete
-    const LEAGUE_KEYS = ["premier", "laliga", "seriea", "bundesliga", "ligue1", "championsleague", "europa", "conferenceleague", "clubworldcup", "supercup", "tokyo", "facup", "copadelrey", "coppaitalia", "dfbpokal", "coupesdefrance"];
+    const LEAGUE_KEYS = ["premier", "laliga", "seriea", "bundesliga", "ligue1", "championsleague", "europa", "conferenceleague", "clubworldcup", "supercup", "tokyo", "facup", "copadelrey", "coppaitalia", "dfbpokal", "coupesdefrance", "fifa", "fifacup"];
     const leagueUnsubs = LEAGUE_KEYS.map(league =>
       onValue(ref(db, `career_${league}/seasons`), snap => {
         const seasons = snap.val();
