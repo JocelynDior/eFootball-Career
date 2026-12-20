@@ -13,6 +13,8 @@ const ICONS = {
   coupedefrance:"/images/leagues/b49e5dc4-5041-4c43-99a6-fe3b413db5b7.png",
   ucl:       "/images/leagues/Chat-GPT-Image-Aug-16-2026-01-59-24-AM.png",
   uel:       "/images/leagues/Gemini-Generated-Image-2gc5l72gc5l72gc5.jpg",
+  fifa:      "/images/leagues/fifa-league.png",
+  fifacup:   "/images/leagues/fifa-cup.png",
 };
 
 const NEW_SUPERCUP_ICONS = {
@@ -21,6 +23,7 @@ const NEW_SUPERCUP_ICONS = {
   supercoppa:          "/images/leagues/aff0ba04-2f2c-4033-8f50-c8d7ab60e2cb.png",
   dflsupercup:         "/images/leagues/c9d7b2aa-36b1-4383-9703-9988568aee34.png",
   tropheedeschampions: "/images/leagues/e0b9a669-8d0a-4c65-b462-fbe11a8453c0.png",
+  fifasupercup:        "/images/leagues/fifa-super-cup.png",
 };
 
 export const SUPER_CUPS = {
@@ -68,6 +71,15 @@ export const SUPER_CUPS = {
     gridIcon: NEW_SUPERCUP_ICONS.tropheedeschampions,
     left:  { img: ICONS.ligue1,     label: "Ligue 1" },
     right: { img: ICONS.coupedefrance, label: "Coupe de France" },
+  },
+  fifasupercup: {
+    league: "fifasupercup",
+    name: "FIFA Super Cup",
+    emoji: "🛡️",
+    path: "/fifa-super-cup",
+    gridIcon: NEW_SUPERCUP_ICONS.fifasupercup,
+    left:  { img: ICONS.fifa,       label: "FIFA League" },
+    right: { img: ICONS.fifacup,    label: "FIFA Cup" },
   },
   sc: {
     league: "sc",
