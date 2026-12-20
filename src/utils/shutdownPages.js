@@ -11,6 +11,7 @@ export const SHUTDOWN_PAGE_GROUPS = [
       { key: "serie-a",        label: "Serie A",        path: "/serie-a" },
       { key: "bundesliga",     label: "Bundesliga",     path: "/bundesliga" },
       { key: "ligue-1",        label: "Ligue 1",        path: "/ligue-1" },
+      { key: "fifa-league",     label: "FIFA League",     path: "/fifa-league" },
     ],
   },
   {
@@ -21,6 +22,7 @@ export const SHUTDOWN_PAGE_GROUPS = [
       { key: "coppa-italia",     label: "Coppa Italia",   path: "/coppa-italia" },
       { key: "dfb-pokal",        label: "DFB Pokal",      path: "/dfb-pokal" },
       { key: "coupe-de-france",  label: "Coupe de France", path: "/coupe-de-france" },
+      { key: "fifa-cup",         label: "FIFA Cup",        path: "/fifa-cup" },
     ],
   },
   {
@@ -31,6 +33,7 @@ export const SHUTDOWN_PAGE_GROUPS = [
       { key: "supercoppa",            label: "Supercoppa Italiana",   path: "/supercoppa-italiana" },
       { key: "dfl-supercup",          label: "DFL Supercup",          path: "/dfl-supercup" },
       { key: "trophee-des-champions", label: "Trophée des Champions", path: "/trophee-des-champions" },
+      { key: "fifa-super-cup",        label: "FIFA Super Cup",        path: "/fifa-super-cup" },
     ],
   },
   {
@@ -41,6 +44,7 @@ export const SHUTDOWN_PAGE_GROUPS = [
       { key: "conference-league", label: "Conference League", path: "/conference-league" },
       { key: "club-world-cup",    label: "Club World Cup",    path: "/club-world-cup" },
       { key: "uefa-super-cup",    label: "UEFA Super Cup",    path: "/super-cup" },
+      { key: "fifa-intercontinental-cup", label: "FIFA Intercontinental Cup", path: "/fifa-intercontinental-cup" },
     ],
   },
   {
