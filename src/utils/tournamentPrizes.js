@@ -23,7 +23,8 @@ const UEFA_SUPER_CUP = t(
   "/images/leagues/2c4467ee-57b6-4438-86cd-372a9928ab63.jpg", "/super-cup"
 );
 
-export const ADMIN_SLOTS = [
+// Slots flagged `hidden` stay defined here but are not shown on the admin pages.
+const ALL_ADMIN_SLOTS = [
   {
     front: t("premier", "Premier League", "premier", "domesticLeague", "/images/leagues/Chat-GPT-Image-Aug-16-2026-01-49-28-AM.png", "/premier-league"),
     back: t("facup", "FA Cup", "facup", "domesticCup", "/images/leagues/62902133-af8f-469e-a866-bbc254222694.png", "/fa-cup"),
@@ -40,11 +41,18 @@ export const ADMIN_SLOTS = [
     superCup: superCup("supercoppa"),
   },
   {
+    front: t("fifa", "FIFA League", "fifa", "domesticLeague", "/images/leagues/fifa-league.png", "/fifa-league"),
+    back: t("fifacup", "FIFA Cup", "fifacup", "domesticCup", "/images/leagues/fifa-cup.png", "/fifa-cup"),
+    superCup: superCup("fifasupercup"),
+  },
+  {
+    hidden: true,
     front: t("bundesliga", "Bundesliga", "bundesliga", "domesticLeague", "/images/leagues/Chat-GPT-Image-Aug-17-2026-01-09-40-AM-1.png", "/bundesliga"),
     back: t("dfbpokal", "DFB Pokal", "dfbpokal", "domesticCup", "/images/leagues/78ca6619-65fb-4d26-80c8-0e0a989571f0.png", "/dfb-pokal"),
     superCup: superCup("dflsupercup"),
   },
   {
+    hidden: true,
     front: t("ligue1", "Ligue 1", "ligue1", "domesticLeague", "/images/leagues/Chat-GPT-Image-Aug-17-2026-01-05-16-AM.png", "/ligue-1"),
     back: t("coupedefrance", "Coupe de France", "coupesdefrance", "domesticCup", "/images/leagues/b49e5dc4-5041-4c43-99a6-fe3b413db5b7.png", "/coupe-de-france"),
     superCup: superCup("tropheedeschampions"),
@@ -70,6 +78,8 @@ export const ADMIN_SLOTS = [
     superCup: UEFA_SUPER_CUP,
   },
 ];
+
+export const ADMIN_SLOTS = ALL_ADMIN_SLOTS.filter(s => !s.hidden);
 
 // Same fallback rule as the league grid: a slot with no content for a mode shows its front.
 export function contentForMode(slot, mode) {
