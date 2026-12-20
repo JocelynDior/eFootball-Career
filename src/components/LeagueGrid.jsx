@@ -20,11 +20,18 @@ const SLOTS = [
     superCup: { id: "supercoppa", name: SUPER_CUPS.supercoppa.name, path: SUPER_CUPS.supercoppa.path, img: SUPER_CUPS.supercoppa.gridIcon },
   },
   {
+    front: { id: "fifa",         name: "FIFA League",      path: "/fifa-league",       img: "/images/leagues/fifa-league.png" },
+    back:  { id: "fifacup",      name: "FIFA Cup",         path: "/fifa-cup",          img: "/images/leagues/fifa-cup.png" },
+    superCup: { id: "fifasupercup", name: "FIFA Super Cup", path: "/fifa-super-cup",   img: "/images/leagues/fifa-super-cup.png" },
+  },
+  {
+    hidden: true, // hidden from the grid, not removed
     front: { id: "bundesliga", name: "Bundesliga",       path: "/bundesliga",        img: "/images/leagues/Chat-GPT-Image-Aug-17-2026-01-09-40-AM-1.png" },
     back:  { id: "dfbpokal",   name: "DFB Pokal",        path: "/dfb-pokal",         img: "/images/leagues/78ca6619-65fb-4d26-80c8-0e0a989571f0.png" },
     superCup: { id: "dflsupercup", name: SUPER_CUPS.dflsupercup.name, path: SUPER_CUPS.dflsupercup.path, img: SUPER_CUPS.dflsupercup.gridIcon },
   },
   {
+    hidden: true, // hidden from the grid, not removed
     front: { id: "ligue1",     name: "Ligue 1",          path: "/ligue-1",           img: "/images/leagues/Chat-GPT-Image-Aug-17-2026-01-05-16-AM.png" },
     back:  { id: "coupedefrance", name: "Coupe de France", path: "/coupe-de-france", img: "/images/leagues/b49e5dc4-5041-4c43-99a6-fe3b413db5b7.png" },
     superCup: { id: "tropheedeschampions", name: SUPER_CUPS.tropheedeschampions.name, path: SUPER_CUPS.tropheedeschampions.path, img: SUPER_CUPS.tropheedeschampions.gridIcon },
@@ -49,9 +56,17 @@ const SLOTS = [
     back:  { id: "sc",         name: "UEFA Super Cup",   path: "/super-cup",         img: "/images/leagues/2c4467ee-57b6-4438-86cd-372a9928ab63.jpg" },
     superCup: { id: "sc",      name: "UEFA Super Cup",   path: "/super-cup",         img: "/images/leagues/2c4467ee-57b6-4438-86cd-372a9928ab63.jpg" },
   },
+  {
+    front: { id: "fifaintercontinental", name: "FIFA Intercontinental Cup", path: "/fifa-intercontinental-cup", img: "/images/leagues/fifa-intercontinental-cup.png" },
+    back: null,
+    superCup: null,
+  },
 ];
 
 const MODE_LABELS = ["LEAGUES", "CUPS", "SUPER CUPS"];
+
+// Slots flagged `hidden` stay in SLOTS but are not drawn in the orbit.
+const VISIBLE_SLOTS = SLOTS.filter(s => !s.hidden);
 
 // Which content a slot should show for a given mode (0=league,1=cup,2=super cup),
 // falling back to the front face when a slot has no content for that mode.
@@ -293,8 +308,8 @@ export default function LeagueGrid({ onClose }) {
       </div>
 
       {/* ── League/Cup/Super Cup orbit circles ── */}
-      {SLOTS.map((slot, i) => {
-        const { x, y } = getCirclePosition(i, SLOTS.length, radius);
+      {VISIBLE_SLOTS.map((slot, i) => {
+        const { x, y } = getCirclePosition(i, VISIBLE_SLOTS.length, radius);
         const cx = center + x - circleSize / 2;
         const cy = center + y - circleSize / 2;
         const activeId = contentForMode(slot, mode).id;
