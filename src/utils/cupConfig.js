@@ -4,10 +4,11 @@
 export const CUP_LEAGUES = new Set([
   "facup", "copadelrey", "coppaitalia", "dfbpokal", "coupesdefrance",
   "clubworldcup",
+  "fifacup",
 ]);
 
 // The 5 domestic leagues whose rosters make up the opponent pool for cups.
-export const DOMESTIC_LEAGUE_KEYS = ["premier", "laliga", "seriea", "bundesliga", "ligue1"];
+export const DOMESTIC_LEAGUE_KEYS = ["premier", "laliga", "seriea", "bundesliga", "ligue1", "fifa"];
 
 // Every leg treated as its own separate stage option.
 export const CUP_STAGES = [
