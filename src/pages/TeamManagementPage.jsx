@@ -16,6 +16,7 @@ import TeamModal from "../modals/TeamModal";
 import TeamHistoryModal from "../modals/TeamHistoryModal";
 import FinanceDateFilterModal from "../modals/FinanceDateFilterModal";
 import AdminFinanceModal from "../modals/AdminFinanceModal";
+import { round2, ymd, txDateFields, addLoanPeriod, loanFrequencyLabel, getLoanStats, processClubLoanInstallments, clubDebt } from "../utils/clubLoans";
 import RequestFinanceLoanModal from "../modals/RequestFinanceLoanModal";
 
 const TABS = [
@@ -264,125 +265,6 @@ async function processRecurringTransactions(team) {
 //     createdAt, acceptedAt, startTs, processedDates: { i1: "YYYY-MM-DD", ... } }
 // Nothing touches either club's balance until the lender accepts.
 
-function round2(n) {
-  return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
-}
-
-function ymd(d) {
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${d.getFullYear()}-${m}-${day}`;
-}
-
-function txDateFields(d) {
-  return { month: ALL_MONTHS[d.getMonth()], monthIndex: d.getMonth(), year: d.getFullYear() };
-}
-
-// Due date of installment k (1-based): start date + k periods
-function addLoanPeriod(start, k, frequency) {
-  const d = new Date(start);
-  if (frequency === "day") {
-    d.setDate(d.getDate() + k);
-  } else if (frequency === "week") {
-    d.setDate(d.getDate() + 7 * k);
-  } else {
-    const day = start.getDate();
-    d.setDate(1);
-    d.setMonth(d.getMonth() + k);
-    const daysInMonth = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-    d.setDate(Math.min(day, daysInMonth));
-  }
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
-
-function loanFrequencyLabel(frequency) {
-  return frequency === "day" ? "day" : frequency === "week" ? "week" : "month";
-}
-
-function getLoanStats(loan) {
-  const n = Math.max(1, Math.floor(Number(loan.installments)) || 1);
-  const repay = Number(loan.repayAmount) || 0;
-  const amount = Number(loan.amount) || 0;
-  const paid = Object.keys(loan.processedDates || {}).length;
-  const per = round2(repay / n);
-  const repaid = paid >= n ? repay : round2(per * paid);
-  return { n, repay, amount, paid, per, repaid, interest: round2(repay - amount) };
-}
-
-// Runs on page load. For every active loan involving this club, pays each
-// installment that has come due — borrower expense + lender income are written
-// in ONE multi-path update, and the installment is marked in processedDates on
-// the shared loan record. Transaction keys are deterministic, so even if both
-// managers load the page at the same moment nothing is ever charged twice.
-async function processClubLoanInstallments(team) {
-  if (!team) return;
-  try {
-    const snap = await get(ref(db, PATHS.clubLoans));
-    const all = snap.val();
-    if (!all) return;
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    for (const [id, loan] of Object.entries(all)) {
-      if (loan.status !== "active") continue;
-      if (loan.borrowerClub !== team && loan.lenderClub !== team) continue;
-
-      const { n, repay, per } = getLoanStats(loan);
-      const processed = loan.processedDates || {};
-      const startDate = new Date(loan.startTs || loan.acceptedAt || Date.now());
-      startDate.setHours(0, 0, 0, 0);
-
-      const updates = {};
-      let paidCount = Object.keys(processed).length;
-
-      for (let k = 1; k <= n; k++) {
-        if (processed[`i${k}`]) continue;
-        const due = addLoanPeriod(startDate, k, loan.frequency);
-        if (due > today) break;
-
-        const amount = k === n ? round2(repay - per * (n - 1)) : per;
-        const dateStr = ymd(due);
-        const common = {
-          amount,
-          ...txDateFields(due),
-          createdAt: due.getTime(),
-          debitDate: dateStr,
-          loanId: id,
-          installment: k,
-          sentBy: "System (Club Loan)",
-        };
-
-        updates[`${PATHS.clubLoans}/${id}/processedDates/i${k}`] = dateStr;
-        updates[`career_team_management/${loan.borrowerClub}/finance/transactions/loan_${id}_${k}_b`] = {
-          ...common,
-          type: "expense",
-          category: "Loan Repayments",
-          source: `Loan repayment ${k}/${n} · ${loan.lenderClub}`,
-          receivedBy: loan.lenderClub,
-        };
-        updates[`career_team_management/${loan.lenderClub}/finance/transactions/loan_${id}_${k}_l`] = {
-          ...common,
-          type: "income",
-          category: "Loan Repayments",
-          source: `Loan repayment ${k}/${n} · ${loan.borrowerClub}`,
-          receivedBy: loan.lenderClub,
-        };
-        paidCount++;
-      }
-
-      if (Object.keys(updates).length === 0) continue;
-      if (paidCount >= n) {
-        updates[`${PATHS.clubLoans}/${id}/status`] = "completed";
-        updates[`${PATHS.clubLoans}/${id}/completedAt`] = Date.now();
-      }
-      await update(ref(db), updates);
-    }
-  } catch (e) {
-    console.error("Club loan installment error:", e);
-  }
-}
 
 // ─── ADMIN TEAM SELECTOR ──────────────────────────────────────────────────
 function AdminTeamSelector({ onSelect }) {
@@ -1919,6 +1801,11 @@ export default function TeamManagementPage() {
     return () => unsub();
   }, []);
 
+  // ── Debt: unpaid loans + negative balance ──
+  const [loanRecords, setLoanRecords] = useState({});
+  useEffect(() => onValue(ref(db, PATHS.clubLoans), snap => setLoanRecords(snap.val() || {})), []);
+  const debt = team ? clubDebt(loanRecords, team, balance) : 0;
+
   // ── Load balance ──────────────────────────────────────────────────
   useEffect(() => {
     if (!team) return;
@@ -2073,8 +1960,12 @@ export default function TeamManagementPage() {
           />
           <BudgetBlock label="Transfer Budget" value={formatBalance(balance * 0.7)} />
           <BudgetBlock label="Wage Budget" value={formatBalance(balance * 0.3)} />
-          {/* Debt is hardcoded to €0 for every team for now */}
-          <BudgetBlock label="Debt" value={formatBalance(0)} />
+          <BudgetBlock
+            label="Debt"
+            value={formatBalance(debt)}
+            valueColor={debt > 0 ? "#ff4d4d" : undefined}
+            valueShadow={debt > 0 ? "0 0 30px rgba(255,77,77,0.5)" : undefined}
+          />
         </div>
 
         <div style={{ height: "1px", background: "linear-gradient(to right, transparent, rgba(255,20,147,0.4), transparent)", marginBottom: "28px" }} />

@@ -34,6 +34,8 @@ function fmt(n) {
 export default function RequestFinanceLoanModal({ team, onClose }) {
   const { manager } = useAdmin();
   const [clubs, setClubs] = useState([]);
+  const [lenderType, setLenderType] = useState("team");
+  const [investors, setInvestors] = useState([]);
   const [targetClub, setTargetClub] = useState("");
   const [amount, setAmount] = useState("");
   const [repayAmount, setRepayAmount] = useState("");
@@ -54,6 +56,10 @@ export default function RequestFinanceLoanModal({ team, onClose }) {
     return () => unsub();
   }, [team]);
 
+  useEffect(() => onValue(ref(db, "career_investors"), snap => {
+    setInvestors(Object.entries(snap.val() || {}).map(([id, v]) => ({ id, name: v.name })).filter(i => i.name));
+  }), []);
+
   const amountNum = Number(amount);
   const repayNum = Number(repayAmount);
   const instNum = Math.floor(Number(installments));
@@ -64,7 +70,8 @@ export default function RequestFinanceLoanModal({ team, onClose }) {
   async function handleSubmit() {
     setError("");
     if (!manager || manager.team !== team) { setError("Only this club's manager can request a loan."); return; }
-    if (!targetClub) { setError("Please pick the club you want to borrow from."); return; }
+    const investor = lenderType === "investor" ? investors.find(i => i.id === targetClub) : null;
+    if (!targetClub || (lenderType === "investor" && !investor)) { setError("Please pick who you want to borrow from."); return; }
     if (!(amountNum > 0)) { setError("Enter the amount you want to borrow."); return; }
     if (!(repayNum > 0)) { setError("Enter the amount you will repay."); return; }
     if (repayNum < amountNum) { setError("Repay amount can't be lower than the amount borrowed."); return; }
@@ -74,7 +81,8 @@ export default function RequestFinanceLoanModal({ team, onClose }) {
     try {
       await push(ref(db, PATHS.clubLoans), {
         borrowerClub: team,
-        lenderClub: targetClub,
+        lenderClub: investor ? investor.name : targetClub,
+        ...(investor ? { lenderInvestorId: investor.id } : {}),
         amount: amountNum,
         repayAmount: repayNum,
         installments: instNum,
@@ -101,10 +109,19 @@ export default function RequestFinanceLoanModal({ team, onClose }) {
         Ask another club for a loan. No money moves until they accept.
       </p>
 
-      <label style={labelStyle}>Borrow From (Club)</label>
+      <label style={labelStyle}>Do you want to borrow from a team or an investor?</label>
+      <div style={{ display: "flex", gap: "8px" }}>
+        {[["team", "A team"], ["investor", "An investor"]].map(([id, text]) => (
+          <button key={id} type="button" onClick={() => { setLenderType(id); setTargetClub(""); }} style={{ flex: 1, padding: "12px", borderRadius: "12px", border: "1px solid #FF1493", background: lenderType === id ? "#FF1493" : "transparent", color: "#fff", fontWeight: 700, cursor: "pointer" }}>{text}</button>
+        ))}
+      </div>
+
+      <label style={labelStyle}>Borrow From</label>
       <select value={targetClub} onChange={e => setTargetClub(e.target.value)} style={{ ...inputStyle, cursor: "pointer" }}>
-        <option value="">— Select a club —</option>
-        {clubs.map(c => <option key={c} value={c}>{c}</option>)}
+        <option value="">— Select —</option>
+        {lenderType === "team"
+          ? clubs.map(c => <option key={c} value={c}>{c}</option>)
+          : investors.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
       </select>
 
       <label style={labelStyle}>Amount You Want To Borrow (€)</label>

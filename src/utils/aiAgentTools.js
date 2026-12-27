@@ -575,7 +575,7 @@ const WRITE_TOOLS = {
       const lender = resolveTeamName(args.lenderClub, teams) || args.lenderClub;
       const snap = await get(ref(db, PATHS.clubLoans));
       const val = snap.val() || {};
-      const matches = Object.entries(val).map(([id, l]) => ({ id, ...l })).filter(l => l.status === "pending" && l.borrowerClub === borrower && l.lenderClub === lender);
+      const matches = Object.entries(val).map(([id, l]) => ({ id, ...l })).filter(l => l.status === "pending" && !l.lenderInvestorId && l.borrowerClub === borrower && l.lenderClub === lender);
       if (matches.length === 0) return { ok: false, error: `No pending loan request found between ${borrower} (borrower) and ${lender} (lender).` };
       const loan = matches.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0];
       if (args.action === "accept") {

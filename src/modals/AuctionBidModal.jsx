@@ -137,6 +137,7 @@ export default function AuctionBidModal({ player, playerId, onClose, isAdmin }) 
 
   async function handleBid() {
     if (!manager) { setError("You must be logged in."); return; }
+    if (manager.role === "investor") { setError("Investors buy with offers or release clauses, not auctions."); return; }
     const amt = parseRaw(bidInput);
     if (!amt || amt <= 0) {
       setError("Please enter a valid bid amount.");

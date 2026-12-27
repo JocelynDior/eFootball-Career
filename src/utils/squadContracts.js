@@ -261,7 +261,7 @@ export function buildWageRecord(p, now = Date.now()) {
 }
 
 // The contract object of a first signing (same for single and bulk signing).
-function buildNewContract(team, by, now) {
+export function buildNewContract(team, by, now) {
   return {
     signedAt: now,
     expiresAt: now + SIGNING_CONTRACT_DAYS * DAY_MS,
@@ -396,6 +396,7 @@ export async function signContractsBulk(team, entries, by = "manager") {
       const wage = Number(e.wagePerSeason);
       writes[`${base}/wagePerSeason`] = wage;
       writes[`${base}/value`] = Number(e.value);
+      if (Number(e.releaseClause) > 0) writes[`${base}/releaseClause`] = Number(e.releaseClause);
       writes[`${base}/squadNumber`] = Number(e.squadNumber);
       writes[`${base}/squadRole`] = e.squadRole || p.squadRole || "rotation";
       writes[`${base}/contract`] = buildNewContract(team, by, now);
@@ -528,7 +529,7 @@ export function suggestSquadNumber(players, preferred = 0, now = Date.now()) {
 
 // The first empty place for a new arrival: a Reserve spot, else the first empty Bench slot, else the first empty
 // Starting XI slot. Returns { role, slotIndex } or null when the squad has no room.
-function firstFreeSlot(players, now = Date.now()) {
+export function firstFreeSlot(players, now = Date.now()) {
   const active = activePlayers(players, now);
   const reserves = active.filter((p) => p.role === "reserve");
   if (reserves.length < RESERVE_MAX) {
@@ -615,7 +616,7 @@ export async function signFreeAgent(team, freeAgentId, { squadNumber = null, by 
 // wage per day (new wage / 90) for the days of that record that have not been billed yet. Days already billed
 // stay as they were. Returns the multi-path updates to merge into the renewal write ({} if no record is running,
 // e.g. it already finished: then the new wagePerSeason is what the season-change wage charge uses).
-async function wageRecordRenewalUpdates(team, playerId, newWage, playerName) {
+export async function wageRecordRenewalUpdates(team, playerId, newWage, playerName) {
   const rid = wageRecordKey(playerId);
   const base = `${recurringPath(team)}/${rid}`;
   const rec = (await get(ref(db, base))).val();

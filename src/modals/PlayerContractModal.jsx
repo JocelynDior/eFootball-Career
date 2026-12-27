@@ -95,11 +95,13 @@ export default function PlayerContractModal({ team, player = null, role = "reser
     wagePerSeason: Number(existing?.wagePerSeason) > 0 ? String(existing.wagePerSeason) : "",
     value: Number(existing?.value) > 0 ? String(existing.value) : "",
     position: existing?.position || "",
+    releaseClause: Number(existing?.releaseClause) > 0 ? String(existing.releaseClause) : "",
     // A new player starts with no role picked. Players saved before this field existed count as rotation.
     squadRole: existing ? (existing.squadRole ?? "rotation") : "",
   });
   const [renewName, setRenewName] = useState(existing?.name || "");
   const [renewWage, setRenewWage] = useState(Number(existing?.wagePerSeason) > 0 ? String(existing.wagePerSeason) : "");
+  const [renewClause, setRenewClause] = useState(Number(existing?.releaseClause) > 0 ? String(existing.releaseClause) : "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -159,6 +161,7 @@ export default function PlayerContractModal({ team, player = null, role = "reser
       wagePerSeason: parsed.wagePerSeason,
       value: parsed.value,
       squadRole: form.squadRole,
+      releaseClause: Number(form.releaseClause) || null,
     });
     setSavedId(id);
     return { ok: true, id };
@@ -209,6 +212,7 @@ export default function PlayerContractModal({ team, player = null, role = "reser
   async function handleRenew() {
     setBusy(true); setError("");
     const res = await renewContract(team, existing.id, { name: renewName, wagePerSeason: Number(renewWage), by });
+    if (res.ok) await update(ref(db, `career_team_management/${team}/squad/${existing.id}`), { releaseClause: Number(renewClause) || null });
     setBusy(false);
     if (res.ok) onClose(); else setError(res.message); // the player keeps his slot either way
   }
@@ -337,6 +341,10 @@ export default function PlayerContractModal({ team, player = null, role = "reser
                 {parsed.value > 0 && <div style={{ color: "rgba(255,255,255,0.45)", fontSize: fs(1.4), marginTop: "6px" }}>{money(parsed.value)}</div>}
               </div>
             </div>
+            <div style={{ marginBottom: "16px" }}>
+              <label style={labelStyle}>Release clause (€, optional)</label>
+              <input value={form.releaseClause} inputMode="numeric" onChange={(e) => set("releaseClause", digits(e.target.value, 12))} placeholder="Leave empty for none" style={inputStyle} />
+            </div>
             <div style={{ marginBottom: "20px" }}>
               <label style={labelStyle}>Squad role *</label>
               <select value={form.squadRole} onChange={(e) => set("squadRole", e.target.value)} style={{ ...inputStyle, cursor: "pointer" }}>
@@ -384,6 +392,7 @@ export default function PlayerContractModal({ team, player = null, role = "reser
             <Row label="Squad role" value={squadRoleLabel(current.squadRole || "rotation")} />
             <Row label="Wage per season" value={Number(current.wagePerSeason) > 0 ? money(current.wagePerSeason) : "—"} />
             <Row label="Player value" value={Number(current.value) > 0 ? money(current.value) : "—"} />
+            <Row label="Release clause" value={Number(current.releaseClause) > 0 ? money(current.releaseClause) : "None"} />
             <Row label="Status" value={STATUS_LABELS[status]} />
             {current.contract?.signedAt ? (
               <>
@@ -414,6 +423,10 @@ export default function PlayerContractModal({ team, player = null, role = "reser
                 placeholder={String(existing.wagePerSeason || "")}
                 style={inputStyle}
               />
+            </div>
+            <div style={{ marginBottom: "16px" }}>
+              <label style={labelStyle}>Release clause (€, optional)</label>
+              <input inputMode="numeric" value={renewClause} onChange={(e) => setRenewClause(digits(e.target.value, 12))} placeholder="None" style={inputStyle} />
             </div>
             <Row label="Player value" value={money(existing.value)} />
             <Row label="Squad role" value={squadRoleLabel(existing.squadRole || "rotation")} />

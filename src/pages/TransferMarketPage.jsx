@@ -12,6 +12,8 @@ import AddPlayerModal from "../modals/AddPlayerModal";
 import BuySellModal from "../modals/BuySell";
 import AuctionBidModal from "../modals/AuctionBidModal";
 import FreeAgentModal from "../modals/FreeAgentModal";
+import ReleaseClausesTab from "../components/ReleaseClausesTab";
+import { capitalOf } from "../utils/investors";
 import InvestorTeams from "../components/InvestorTeams";
 import { useBuyer } from "../hooks/useBuyer";
 import { getClubColors } from "../utils/groq";
@@ -24,6 +26,7 @@ const MANAGER_TABS = [
   { id: "freeAgents",   label: "FREE AGENTS" },
   { id: "auction",      label: "AUCTION" },
   { id: "negotiations", label: "NEGOTIATIONS" },
+  { id: "clauses",      label: "RELEASE CLAUSES" },
 ];
 
 const ADMIN_TABS = [
@@ -31,6 +34,7 @@ const ADMIN_TABS = [
   { id: "freeAgents",   label: "FREE AGENTS" },
   { id: "auction",      label: "AUCTION" },
   { id: "negotiations", label: "NEGOTIATIONS" },
+  { id: "clauses",      label: "RELEASE CLAUSES" },
 ];
 
 const MANAGER_DEFAULT_TAB = "topTargets";
@@ -650,6 +654,8 @@ async function reverseAndDeleteOffer(offer) {
       }
     }
 
+    if (offer.investorId) await remove(ref(db, `career_investors/${offer.investorId}/transactions/neg_${offer.id}`));
+
     // Reverse the player move(s), sending each player back to where they came from.
     if (offer.type === "swap") {
       await moveSquadPlayer(sellingClub, offer.swapPlayerClub, offer.swapPlayerName);
@@ -698,6 +704,12 @@ function NegotiationCard({ offer, isOwn, isAdmin, manager, windowOpen, onViewCon
         return;
       }
 
+      if (offer.type === "swap" && offer.investorId) {
+        const cashDue = Number((offer.cashAddOn || "0").replace(/[^0-9.]/g, ""));
+        const card = (await get(ref(db, `career_investors/${offer.investorId}`))).val();
+        if (cashDue > 0 && (!card || capitalOf(card) < cashDue)) { setActionError("The investor does not have enough capital."); setProcessing(false); return; }
+      }
+
       if (offer.type === "swap") {
         // Move the requesting club's player to the target club, and vice versa —
         // a real two-way squad swap, same as buy/loan but in both directions.
@@ -719,9 +731,14 @@ function NegotiationCard({ offer, isOwn, isAdmin, manager, windowOpen, onViewCon
 
         const cash = Number((offer.cashAddOn || "0").replace(/[^0-9.]/g, ""));
         if (cash > 0) {
-          await push(ref(db, `career_team_management/${buyingClub}/finance/transactions`), {
-            type: "expense", category: "Player Swap Cash", source: `${offer.swapPlayerName} ⇄ ${offer.playerName}`, amount: cash, month: monthName, monthIndex, year, createdAt: Date.now(), negotiationId: offer.id,
-          });
+          const source = `${offer.swapPlayerName} ⇄ ${offer.playerName}`;
+          if (offer.investorId) {
+            await set(ref(db, `career_investors/${offer.investorId}/transactions/neg_${offer.id}`), { type: "expense", amount: cash, source, createdAt: Date.now() });
+          } else {
+            await push(ref(db, `career_team_management/${buyingClub}/finance/transactions`), {
+              type: "expense", category: "Player Swap Cash", source, amount: cash, month: monthName, monthIndex, year, createdAt: Date.now(), negotiationId: offer.id,
+            });
+          }
           await push(ref(db, `career_team_management/${sellingClub}/finance/transactions`), {
             type: "income", category: "Player Swap Cash", source: `${offer.swapPlayerName} ⇄ ${offer.playerName}`, amount: cash, month: monthName, monthIndex, year, createdAt: Date.now(), negotiationId: offer.id,
           });
@@ -733,12 +750,19 @@ function NegotiationCard({ offer, isOwn, isAdmin, manager, windowOpen, onViewCon
 
       // Transfer budget: a buy, loan or auction deal must fit in the buyer's budget (70% of its balance),
       // read fresh at the moment the deal settles. Nothing is charged or moved if it does not.
-      if (buyingClub && amt > 0) {
+      if (offer.investorId && amt > 0) {
+        const card = (await get(ref(db, `career_investors/${offer.investorId}`))).val();
+        if (!card || capitalOf(card) < amt) { setActionError("The investor does not have enough capital."); setProcessing(false); return; }
+      } else if (buyingClub && amt > 0) {
         const fit = checkTransferFits(await getTeamBalance(buyingClub), amt);
         if (!fit.ok) { setActionError(fit.message); setProcessing(false); return; }
       }
 
-      if (buyingClub && amt > 0) {
+      if (offer.investorId && amt > 0) {
+        await set(ref(db, `career_investors/${offer.investorId}/transactions/neg_${offer.id}`), {
+          type: "expense", amount: amt, source: `Bought ${offer.playerName} for ${buyingClub}`, createdAt: Date.now(),
+        });
+      } else if (buyingClub && amt > 0) {
         await push(ref(db, `career_team_management/${buyingClub}/finance/transactions`), {
           type: "expense", category: "Player Purchase", source: offer.playerName, amount: amt, month: monthName, monthIndex, year, createdAt: Date.now(), negotiationId: offer.id,
         });
@@ -810,7 +834,12 @@ function NegotiationCard({ offer, isOwn, isAdmin, manager, windowOpen, onViewCon
   }
 
   return (
-    <div style={{ padding: "24px 28px", background: isOwn ? "rgba(255,20,147,0.1)" : "rgba(255,255,255,0.03)", border: `1px solid ${isOwn ? "rgba(255,20,147,0.4)" : "rgba(255,255,255,0.08)"}`, borderRadius: "20px", marginBottom: "14px" }}>
+    <div style={{ padding: "24px 28px", background: isOwn ? "rgba(255,20,147,0.1)" : "rgba(255,255,255,0.03)", border: offer.investorId ? "2px solid #ffd166" : `1px solid ${isOwn ? "rgba(255,20,147,0.4)" : "rgba(255,255,255,0.08)"}`, borderRadius: "20px", marginBottom: "14px" }}>
+      {offer.investorId && (
+        <div style={{ color: "#ffd166", fontWeight: 700, fontSize: "1.4rem", marginBottom: "12px" }}>
+          🏦 {offer.investorName} requested to {offer.type} {offer.playerName} for {offer.fromClub}
+        </div>
+      )}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "14px" }}>
         <div style={{ color: "#fff", fontWeight: 700, fontSize: offer.type === "swap" ? "1.8rem" : "2.6rem", lineHeight: 1.2 }}>
           {offer.type === "swap" ? <>{offer.swapPlayerName} <span style={{ color: "#44aaff" }}>⇄</span> {offer.playerName}</> : offer.playerName}
@@ -857,7 +886,7 @@ function NegotiationCard({ offer, isOwn, isAdmin, manager, windowOpen, onViewCon
       )}
       {(offer.type === "freeAgent"
         ? isAdmin
-        : (isAdmin || (manager && (offer.toClub === manager.team || offer.playerClub === manager.team) && offer.fromClub !== manager.team))
+        : (isAdmin || (manager && manager.role !== "investor" && (offer.toClub === manager.team || offer.playerClub === manager.team) && offer.fromClub !== manager.team))
       ) && offer.status === "pending" && (windowOpen || offer.type === "freeAgent") && (
         <div style={{ display: "flex", gap: "12px", marginTop: "16px" }}>
           <button onClick={handleAccept} disabled={processing} style={{ flex: 1, padding: "12px", background: processing ? "rgba(0,204,102,0.2)" : "#00cc66", border: "none", borderRadius: "12px", color: "#fff", fontWeight: 700, fontSize: "1rem", cursor: processing ? "not-allowed" : "pointer" }}>
@@ -1061,7 +1090,7 @@ export default function TransferMarketPage() {
   const manager = useBuyer();
   // An investor needs a team selected before he can send anything.
   function openBuySell(mode) {
-    if (investor && !manager?.team) { alert("Add a team first, under \"Your teams\"."); return; }
+    if (investor && !manager?.team) { alert("Add a football club to an investor's assets first."); return; }
     setBuySellMode(mode);
     setShowBuySellModal(true);
   }
@@ -1361,7 +1390,7 @@ export default function TransferMarketPage() {
       <div style={{ padding: "24px 20px calc(240px + env(safe-area-inset-bottom, 0px))" }}>
         {/* ── Buy / Loan / Swap / Free Agent buttons — managers only.
             Buy / Loan / Swap need an open window; Free Agent is always available (admin approves). ── */}
-        {investor && !isAdmin && <InvestorTeams investor={investor} activeTeam={manager?.team} />}
+        {investor && !isAdmin && <InvestorTeams buyer={manager} />}
         {!isAdmin && (
           <div style={{ display: "flex", flexDirection: "column", gap: "12px", marginBottom: "20px" }}>
             {windowOpen && (
@@ -1449,6 +1478,9 @@ export default function TransferMarketPage() {
               )}
             </div>
           </div>
+
+        ) : tab === "clauses" ? (
+          <ReleaseClausesTab buyer={manager} isAdmin={isAdmin} windowOpen={windowOpen} />
 
         ) : tab === "negotiations" ? (
           <div style={{ width: "100%" }}>

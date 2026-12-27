@@ -127,6 +127,7 @@ export default function BuySellModal({ mode, manager, onClose }) {
         fromManagerUid: manager.uid,
         fromManagerName: manager.username,
         status: "pending",
+        ...(manager.role === "investor" ? { investorId: manager.investorId, investorName: manager.investorName } : {}),
         createdAt: Date.now(),
       };
 

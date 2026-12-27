@@ -36,10 +36,11 @@ export function buildPrompt(unsignedPlayers) {
   return [
     `This is my team: ${names}.`,
     "",
-    "For each player, give me their current estimated wage per season (annual wage in euros) and their current transfer value in euros.",
+    "For each player, give me their current estimated wage per season (annual wage in euros) and their current transfer value in euros, and their real-life release clause in euros.",
     "Reply with ONE code block only and nothing else (so I can use the Copy button), one player per line, in exactly this format:",
-    "Player Name | Wage Per Season | Transfer Value",
-    "Use the exact names I gave you. Write every number in full digits only (for example 12000000, not 12M or €12,000,000), with no commas, symbols or letters in the numbers. Include every player, never skip one, and give your best estimate if unsure.",
+    "Player Name | Wage Per Season | Transfer Value | Release Clause",
+    "For the release clause, use the real reported figure. Write 0 if the player has no release clause or you do not know of one. Never invent a release clause.",
+    "Use the exact names I gave you. Write every number in full digits only (for example 12000000, not 12M or €12,000,000), with no commas, symbols or letters in the numbers. Include every player, never skip one, and give your best estimate of wage and value if unsure.",
   ].join("\n");
 }
 
@@ -145,13 +146,18 @@ export function parsePaste(text) {
     const split = splitLine(line);
     if (!split) return;                        // a sentence with digits in it, not a player row
     const { cells } = split;
-    const row = { index: rows.length, raw: rawLine.trim(), name: cells[0] || "", wage: null, value: null, error: "" };
-    if (cells.length !== 3) {
-      row.error = "Expected 3 columns: name, wage, value.";
+    const row = { index: rows.length, raw: rawLine.trim(), name: cells[0] || "", wage: null, value: null, releaseClause: null, error: "" };
+    if (cells.length !== 3 && cells.length !== 4) {
+      row.error = "Expected 4 columns: name, wage, value, release clause.";
     } else {
       row.wage = parseAmount(cells[1]);
       row.value = parseAmount(cells[2]);
-      row.error = amountProblem("wage", row.wage) || amountProblem("value", row.value);
+      const clause = String(cells[3] || "").trim();
+      if (clause && !/^(0|-|—|none|n\/a)$/i.test(clause)) {
+        row.releaseClause = parseAmount(clause);
+        if (row.releaseClause === null) row.error = "Could not read the release clause.";
+      }
+      row.error = row.error || amountProblem("wage", row.wage) || amountProblem("value", row.value);
     }
     if (!row.name) row.error = row.error || "No player name.";
     rows.push(row);
@@ -193,7 +199,7 @@ export function matchRows(unsignedPlayers, rows) {
     const ri = playerRow.get(pi);
     if (ri === undefined) return { ...base, status: "missing", message: "No numbers for this player in the pasted text." };
     const r = rows[ri];
-    return { ...base, pastedName: r.name, wage: r.wage, value: r.value, status: r.error ? "unreadable" : "ready", message: r.error };
+    return { ...base, pastedName: r.name, wage: r.wage, value: r.value, releaseClause: r.releaseClause, status: r.error ? "unreadable" : "ready", message: r.error };
   });
   rows.forEach((r, ri) => {
     if (rowPlayer[ri] >= 0) return;
@@ -252,7 +258,7 @@ export function assignSquadNumbers(allPlayers, preview, now = Date.now()) {
 export function buildSigningEntries(preview) {
   return preview
     .filter((r) => r.status === "ready" && r.playerId)
-    .map((r) => ({ playerId: r.playerId, name: r.name, wagePerSeason: Number(r.wage), value: Number(r.value), squadNumber: Number(r.squadNumber), squadRole: r.squadRole || DEFAULT_SQUAD_ROLE }));
+    .map((r) => ({ playerId: r.playerId, name: r.name, wagePerSeason: Number(r.wage), value: Number(r.value), releaseClause: Number(r.releaseClause) || null, squadNumber: Number(r.squadNumber), squadRole: r.squadRole || DEFAULT_SQUAD_ROLE }));
 }
 
 export function previewTotals(preview) {

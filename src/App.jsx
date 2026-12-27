@@ -13,6 +13,7 @@ import SoundEffects from "./components/SoundEffects";
 import BottomNavBar from "./components/BottomNavBar";
 import AutoRefresher from "./components/AutoRefresher";
 import { processSquadFinesForAllClubs } from "./utils/squadFines";
+import { settleReleaseClauses } from "./utils/releaseClause";
 import FeedPage from "./pages/FeedPage";
 import PremierLeaguePage from "./pages/PremierLeaguePage";
 import LaLigaPage from "./pages/LaLigaPage";
@@ -118,6 +119,7 @@ function InactivityWatcher() {
 function SquadFineSweeper() {
   useEffect(() => {
     processSquadFinesForAllClubs();
+    settleReleaseClauses().catch(console.error);
   }, []);
   return null;
 }

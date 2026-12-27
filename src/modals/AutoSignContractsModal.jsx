@@ -172,6 +172,7 @@ export default function AutoSignContractsModal({ team, allPlayers = [], unsigned
                             <td style={{ padding: "14px", overflowWrap: "anywhere", fontWeight: 700 }}>
                               {r.name}
                               {r.status === "ready" && <div style={{ color: "rgba(255,255,255,0.45)", fontWeight: 400, fontSize: "1.3rem" }}>#{r.squadNumber} · {r.squadRole === "rotation" ? "Rotation" : r.squadRole}</div>}
+                              {r.releaseClause > 0 && <div style={{ color: "#ffd166", fontWeight: 400, fontSize: "1.3rem" }}>Release clause {money(r.releaseClause)}</div>}
                               {r.playerId && r.pastedName && r.pastedName !== r.name && <div style={{ color: "rgba(255,255,255,0.45)", fontWeight: 400, fontSize: "1.3rem" }}>pasted as “{r.pastedName}”</div>}
                             </td>
                             <td style={{ padding: "10px 14px" }}>
