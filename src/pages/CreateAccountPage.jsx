@@ -189,6 +189,47 @@ function ManagerLogin({ onSwitch }) {
   );
 }
 
+function InvestorAccount() {
+  const { registerInvestor, loginInvestor } = useAdmin();
+  const [signIn, setSignIn] = useState(false);
+  const [form, setForm] = useState({ key: "", email: "", password: "" });
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const navigate = useNavigate();
+
+  async function handleSubmit() {
+    setError("");
+    const email = form.email.trim();
+    if (!form.key.trim() || !email || !form.password) return setError("Please fill in all fields.");
+    if (!signIn && form.password.length < 6) return setError("Password must be at least 6 characters.");
+    setLoading(true);
+    const res = await (signIn ? loginInvestor : registerInvestor)({ key: form.key, email, password: form.password });
+    setLoading(false);
+    if (res.success) navigate("/investors");
+    else setError(res.error);
+  }
+
+  return (
+    <div style={{ animation: "fadeSlideIn 0.35s ease", display: "flex", flexDirection: "column", gap: "18px" }}>
+      <h1 style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "3rem", letterSpacing: "3px", color: "#FF1493", margin: 0, textAlign: "center" }}>
+        {signIn ? "Investor Sign In" : "Create Investor Account"}
+      </h1>
+      {[["key", "Investor Key", "password"], ["email", "Email", "email"], ["password", "Password", "password"]].map(([field, label, type]) => (
+        <div key={field}><label style={labelStyle}>{label}</label>
+          <input type={type} value={form[field]} onChange={e => setForm(f => ({ ...f, [field]: e.target.value }))} style={inputStyle} />
+        </div>
+      ))}
+      {error && <div style={{ color: "#ff6b6b", textAlign: "center" }}>{error}</div>}
+      <button onClick={handleSubmit} disabled={loading} style={{ ...primaryBtn, opacity: loading ? 0.7 : 1 }}>
+        {loading ? "Please wait…" : signIn ? "Sign In" : "Create Investor Account"}
+      </button>
+      <button onClick={() => { setSignIn(s => !s); setError(""); }} style={ghostBtn}>
+        {signIn ? "No account yet? Register" : "Already an investor? Sign In"}
+      </button>
+    </div>
+  );
+}
+
 function AdminLogin({ onSwitch }) {
   const { loginAdmin } = useAdmin();
   const [form, setForm] = useState({ key: "", email: "", username: "" });
@@ -263,7 +304,7 @@ export default function CreateAccountPage() {
       <div style={{ width: "100%", padding: "40px 24px 80px", boxSizing: "border-box", maxWidth: "720px", margin: "0 auto" }}>
         {/* Tab switcher */}
         <div style={{ display: "flex", gap: "8px", marginBottom: "32px", background: "rgba(255,255,255,0.04)", backdropFilter: "blur(10px)", border: "1px solid rgba(255,20,147,0.15)", borderRadius: "20px", padding: "8px" }}>
-          {[{ key: "register", label: "Register" }, { key: "login", label: "Sign In" }, { key: "admin", label: "Admin" }].map(tab => (
+          {[{ key: "register", label: "Register" }, { key: "login", label: "Sign In" }, { key: "investor", label: "Investor" }, { key: "admin", label: "Admin" }].map(tab => (
             <button key={tab.key} onClick={() => setView(tab.key)} style={{ flex: 1, padding: "16px", background: view === tab.key ? "linear-gradient(135deg, #FF1493, #FF69B4)" : "transparent", border: "none", borderRadius: "14px", color: view === tab.key ? "#fff" : "rgba(255,255,255,0.45)", fontWeight: 700, fontSize: "1.1rem", cursor: "pointer", fontFamily: "'Inter', sans-serif", transition: "all 0.2s" }}>
               {tab.label}
             </button>
@@ -274,6 +315,7 @@ export default function CreateAccountPage() {
         <div style={{ background: "rgba(255,255,255,0.03)", backdropFilter: "blur(24px)", border: "1px solid rgba(255,20,147,0.2)", borderRadius: "28px", padding: "48px 40px", boxShadow: "0 8px 48px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.05)" }}>
           {view === "register" && <ManagerRegister onSwitch={setView} />}
           {view === "login" && <ManagerLogin onSwitch={setView} />}
+          {view === "investor" && <InvestorAccount />}
           {view === "admin" && <AdminLogin onSwitch={setView} />}
         </div>
       </div>

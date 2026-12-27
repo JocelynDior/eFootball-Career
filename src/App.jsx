@@ -61,6 +61,8 @@ import RequestBuyModal from "./modals/RequestBuyModal";
 import RequestLoanModal from "./modals/RequestLoanModal";
 import AuctionBidModal from "./modals/AuctionBidModal";
 import PlayerPopupModal from "./modals/PlayerPopupModal";
+import InvestorsPage from "./pages/InvestorsPage";
+import InvestorDetailPage from "./pages/InvestorDetailPage";
 import AIAgentPage from "./pages/AIAgentPage";
 import TeamAdminPage from "./pages/TeamAdminPage";
 import SponsorsAdminPage from "./pages/SponsorsAdminPage";
@@ -190,6 +192,8 @@ function AppInner() {
         {/* ── Other Pages ── */}
         <Route path="/create-account"    element={<CreateAccountPage />} />
         <Route path="/transfer-market"   element={<TransferMarketPage />} />
+        <Route path="/investors"         element={<InvestorsPage />} />
+        <Route path="/investors/:id"     element={<InvestorDetailPage />} />
         <Route path="/team-management"   element={<TeamManagementPage />} />
         <Route path="/calendar"          element={<CalendarPage />} />
         <Route path="/manager-rankings"  element={<ManagerRankingsPage />} />

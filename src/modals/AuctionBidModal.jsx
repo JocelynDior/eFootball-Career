@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { db, PATHS } from "../firebase";
 import { ref, push, onValue, get, update, remove } from "firebase/database";
-import { useAdmin } from "../context/AdminContext";
+import { useBuyer } from "../hooks/useBuyer";
 import { getTeamBalance } from "../utils/squadContracts";
 import { checkTransferFits, transferBudget } from "../utils/budgets";
 
@@ -45,7 +45,7 @@ function useCountdown(deadlineTs) {
 }
 
 export default function AuctionBidModal({ player, playerId, onClose, isAdmin }) {
-  const { manager } = useAdmin();
+  const manager = useBuyer();
   const [bids, setBids] = useState([]);
   const [bidsLoading, setBidsLoading] = useState(true);
   const [deadline, setDeadline] = useState(null);

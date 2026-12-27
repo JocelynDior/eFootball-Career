@@ -12,6 +12,8 @@ import AddPlayerModal from "../modals/AddPlayerModal";
 import BuySellModal from "../modals/BuySell";
 import AuctionBidModal from "../modals/AuctionBidModal";
 import FreeAgentModal from "../modals/FreeAgentModal";
+import InvestorTeams from "../components/InvestorTeams";
+import { useBuyer } from "../hooks/useBuyer";
 import { getClubColors } from "../utils/groq";
 import { getTeamBalance } from "../utils/squadContracts";
 import { checkTransferFits } from "../utils/budgets";
@@ -1055,7 +1057,14 @@ function FilterSortBar({ filterName, setFilterName, filterClub, setFilterClub, f
 
 // ── Main page ────────────────────────────────────────────────────────────────
 export default function TransferMarketPage() {
-  const { isAdmin, manager, teamIconsCache } = useAdmin();
+  const { isAdmin, investor, teamIconsCache } = useAdmin();
+  const manager = useBuyer();
+  // An investor needs a team selected before he can send anything.
+  function openBuySell(mode) {
+    if (investor && !manager?.team) { alert("Add a team first, under \"Your teams\"."); return; }
+    setBuySellMode(mode);
+    setShowBuySellModal(true);
+  }
 
   const TABS = isAdmin ? ADMIN_TABS : MANAGER_TABS;
   const [tab, setTab] = useState(isAdmin ? ADMIN_DEFAULT_TAB : MANAGER_DEFAULT_TAB);
@@ -1352,13 +1361,14 @@ export default function TransferMarketPage() {
       <div style={{ padding: "24px 20px calc(240px + env(safe-area-inset-bottom, 0px))" }}>
         {/* ── Buy / Loan / Swap / Free Agent buttons — managers only.
             Buy / Loan / Swap need an open window; Free Agent is always available (admin approves). ── */}
+        {investor && !isAdmin && <InvestorTeams investor={investor} activeTeam={manager?.team} />}
         {!isAdmin && (
           <div style={{ display: "flex", flexDirection: "column", gap: "12px", marginBottom: "20px" }}>
             {windowOpen && (
               <>
                 <div style={{ display: "flex", gap: "12px" }}>
                   <button
-                    onClick={() => { setBuySellMode("buy"); setShowBuySellModal(true); }}
+                    onClick={() => openBuySell("buy")}
                     style={{ flex: 1, padding: "18px", background: "#00cc66", border: "none", borderRadius: "14px", color: "#000", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.4rem", letterSpacing: "2px", cursor: "pointer", boxShadow: "0 4px 20px rgba(0,204,102,0.3)" }}
                     onMouseOver={e => e.currentTarget.style.background = "#00aa55"}
                     onMouseOut={e => e.currentTarget.style.background = "#00cc66"}
@@ -1366,7 +1376,7 @@ export default function TransferMarketPage() {
                     💰 BUY PLAYER
                   </button>
                   <button
-                    onClick={() => { setBuySellMode("loan"); setShowBuySellModal(true); }}
+                    onClick={() => openBuySell("loan")}
                     style={{ flex: 1, padding: "18px", background: "#ffaa44", border: "none", borderRadius: "14px", color: "#000", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.4rem", letterSpacing: "2px", cursor: "pointer", boxShadow: "0 4px 20px rgba(255,170,68,0.3)" }}
                     onMouseOver={e => e.currentTarget.style.background = "#e09030"}
                     onMouseOut={e => e.currentTarget.style.background = "#ffaa44"}
@@ -1375,7 +1385,7 @@ export default function TransferMarketPage() {
                   </button>
                 </div>
                 <button
-                  onClick={() => { setBuySellMode("swap"); setShowBuySellModal(true); }}
+                  onClick={() => openBuySell("swap")}
                   style={{ width: "100%", padding: "18px", background: "#44aaff", border: "none", borderRadius: "14px", color: "#000", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.4rem", letterSpacing: "2px", cursor: "pointer", boxShadow: "0 4px 20px rgba(68,170,255,0.3)" }}
                   onMouseOver={e => e.currentTarget.style.background = "#2e8fe0"}
                   onMouseOut={e => e.currentTarget.style.background = "#44aaff"}
@@ -1385,7 +1395,7 @@ export default function TransferMarketPage() {
               </>
             )}
             <button
-              onClick={() => { setBuySellMode("freeAgent"); setShowBuySellModal(true); }}
+              onClick={() => openBuySell("freeAgent")}
               style={{ width: "100%", padding: "18px", background: "#FF1493", border: "none", borderRadius: "14px", color: "#000", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.4rem", letterSpacing: "2px", cursor: "pointer", boxShadow: "0 4px 20px rgba(255,20,147,0.4)" }}
               onMouseOver={e => e.currentTarget.style.background = "#e0117f"}
               onMouseOut={e => e.currentTarget.style.background = "#FF1493"}
@@ -1652,13 +1662,13 @@ export default function TransferMarketPage() {
                       {windowOpen && (
                         <>
                           <div style={{ display: "flex", gap: "12px" }}>
-                            <button onClick={() => { setBuySellMode("buy"); setShowBuySellModal(true); }} style={{ flex: 1, padding: "16px", background: "#00cc66", border: "none", borderRadius: "14px", color: "#000", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.3rem", letterSpacing: "1px", cursor: "pointer" }}>💰 Send Buy Offer</button>
-                            <button onClick={() => { setBuySellMode("loan"); setShowBuySellModal(true); }} style={{ flex: 1, padding: "16px", background: "#ffaa44", border: "none", borderRadius: "14px", color: "#000", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.3rem", letterSpacing: "1px", cursor: "pointer" }}>🔄 Send Loan Offer</button>
+                            <button onClick={() => openBuySell("buy")} style={{ flex: 1, padding: "16px", background: "#00cc66", border: "none", borderRadius: "14px", color: "#000", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.3rem", letterSpacing: "1px", cursor: "pointer" }}>💰 Send Buy Offer</button>
+                            <button onClick={() => openBuySell("loan")} style={{ flex: 1, padding: "16px", background: "#ffaa44", border: "none", borderRadius: "14px", color: "#000", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.3rem", letterSpacing: "1px", cursor: "pointer" }}>🔄 Send Loan Offer</button>
                           </div>
-                          <button onClick={() => { setBuySellMode("swap"); setShowBuySellModal(true); }} style={{ width: "100%", padding: "16px", background: "#44aaff", border: "none", borderRadius: "14px", color: "#000", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.3rem", letterSpacing: "1px", cursor: "pointer" }}>🔃 Send Swap Offer</button>
+                          <button onClick={() => openBuySell("swap")} style={{ width: "100%", padding: "16px", background: "#44aaff", border: "none", borderRadius: "14px", color: "#000", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.3rem", letterSpacing: "1px", cursor: "pointer" }}>🔃 Send Swap Offer</button>
                         </>
                       )}
-                      <button onClick={() => { setBuySellMode("freeAgent"); setShowBuySellModal(true); }} style={{ width: "100%", padding: "16px", background: "#FF1493", border: "none", borderRadius: "14px", color: "#000", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.3rem", letterSpacing: "1px", cursor: "pointer" }}>🆓 Sign Free Agent</button>
+                      <button onClick={() => openBuySell("freeAgent")} style={{ width: "100%", padding: "16px", background: "#FF1493", border: "none", borderRadius: "14px", color: "#000", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.3rem", letterSpacing: "1px", cursor: "pointer" }}>🆓 Sign Free Agent</button>
                     </div>
                   )}
                   <div style={{ color: "rgba(255,255,255,0.3)", fontSize: "1.3rem", marginTop: "18px" }}>
