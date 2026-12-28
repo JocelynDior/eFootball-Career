@@ -12,8 +12,10 @@ import AddPlayerModal from "../modals/AddPlayerModal";
 import BuySellModal from "../modals/BuySell";
 import AuctionBidModal from "../modals/AuctionBidModal";
 import FreeAgentModal from "../modals/FreeAgentModal";
-import ReleaseClausesTab from "../components/ReleaseClausesTab";
-import { capitalOf } from "../utils/investors";
+import { ReleaseClauseSearch, ReleaseClauseCards } from "../components/ReleaseClauses";
+import BuyBackCards from "../components/BuyBackCards";
+import { planMoves, planLoan, endLoan } from "../utils/playerMoves";
+import { freeSlot, getWageBudgetInfo } from "../utils/squadContracts";
 import InvestorTeams from "../components/InvestorTeams";
 import { useBuyer } from "../hooks/useBuyer";
 import { getClubColors } from "../utils/groq";
@@ -26,7 +28,6 @@ const MANAGER_TABS = [
   { id: "freeAgents",   label: "FREE AGENTS" },
   { id: "auction",      label: "AUCTION" },
   { id: "negotiations", label: "NEGOTIATIONS" },
-  { id: "clauses",      label: "RELEASE CLAUSES" },
 ];
 
 const ADMIN_TABS = [
@@ -34,7 +35,6 @@ const ADMIN_TABS = [
   { id: "freeAgents",   label: "FREE AGENTS" },
   { id: "auction",      label: "AUCTION" },
   { id: "negotiations", label: "NEGOTIATIONS" },
-  { id: "clauses",      label: "RELEASE CLAUSES" },
 ];
 
 const MANAGER_DEFAULT_TAB = "topTargets";
@@ -203,7 +203,7 @@ async function settleAuction(player, playerId) {
       const negs = negSnap.val() || {};
       for (const [nid, n] of Object.entries(negs)) {
         if (n.type !== "auction" || n.playerId !== playerId || n.status !== "pending") continue;
-        const won = n.fromManagerUid === winner.fromManagerUid;
+        const won = n.fromManagerUid === winner.fromManagerUid && n.fromClub === winner.fromClub;
         await update(ref(db, `${PATHS.transfers}/negotiations/${nid}`), won ? { status: "accepted", acceptedAt: Date.now() } : { status: "rejected" });
       }
     } catch (e) { console.error("Auction negotiation cleanup error:", e); }
@@ -569,6 +569,8 @@ function ContractDetailsModal({ offer, onClose }) {
     offer.contractLength && ["Contract Length", offer.contractLength],
     offer.loanTerm && ["Loan Term", offer.loanTerm],
     offer.buyOptionClause && ["Buy Option", offer.buyOptionClause],
+    offer.buyBackPrice && ["Buy-back Clause", offer.buyBackPrice],
+    offer.callBack && ["Call-back Clause", "Yes"],
   ].filter(Boolean);
 
   return (
@@ -625,17 +627,7 @@ function ContractDetailsModal({ offer, onClose }) {
 //    (nothing was ever charged or moved for those). ──
 async function moveSquadPlayer(fromClub, toClub, playerName) {
   if (!fromClub || !toClub || !playerName) return;
-  const snap = await get(ref(db, `career_team_management/${fromClub}/squad`));
-  const data = snap.val();
-  if (!data) return;
-  for (const [key, p] of Object.entries(data)) {
-    if (p.name === playerName) {
-      await remove(ref(db, `career_team_management/${fromClub}/squad/${key}`));
-      const { loanStatus, loanClub, loanFrom, ...cleanPlayer } = p;
-      await push(ref(db, `career_team_management/${toClub}/squad`), cleanPlayer);
-      return;
-    }
-  }
+  await update(ref(db), await planMoves([{ from: fromClub, to: toClub, playerName }]));
 }
 
 async function reverseAndDeleteOffer(offer) {
@@ -660,7 +652,9 @@ async function reverseAndDeleteOffer(offer) {
     if (offer.type === "swap") {
       await moveSquadPlayer(sellingClub, offer.swapPlayerClub, offer.swapPlayerName);
       await moveSquadPlayer(buyingClub, sellingClub, offer.playerName);
-    } else if (offer.type === "buy" || offer.type === "loan") {
+    } else if (offer.type === "loan") {
+      await endLoan(sellingClub, buyingClub, offer.playerName);
+    } else if (offer.type === "buy") {
       await moveSquadPlayer(buyingClub, sellingClub, offer.playerName);
     } else if (offer.type === "freeAgent" && buyingClub) {
       // Free agent signing: the player came from nowhere, so just take them out of the squad again
@@ -673,7 +667,12 @@ async function reverseAndDeleteOffer(offer) {
   await remove(ref(db, `${PATHS.transfers}/negotiations/${offer.id}`));
 }
 
-function NegotiationCard({ offer, isOwn, isAdmin, manager, windowOpen, onViewContract }) {
+function NegotiationCard({ offer, isOwn, isAdmin, manager, managedClubs, windowOpen, onViewContract }) {
+  // Who may answer: the selling club's manager, or its investor owner when it has no manager.
+  const seller = offer.toClub || offer.playerClub;
+  const sellsHere = manager?.role === "investor"
+    ? !!managedClubs && manager.clubs.includes(seller) && !managedClubs.has(seller)
+    : !!manager && (offer.toClub === manager.team || offer.playerClub === manager.team);
   const statusColors = { pending: "#ffaa44", accepted: "#00ff88", rejected: "#ff6b6b", cancelled: "#aaaaaa" };
   const statusColor = statusColors[offer.status] || "#ffaa44";
   const [processing, setProcessing] = useState(false);
@@ -697,48 +696,34 @@ function NegotiationCard({ offer, isOwn, isAdmin, manager, windowOpen, onViewCon
         const squad = squadSnap.val() || {};
         const already = Object.values(squad).some(p => (p.name || "").toLowerCase() === (offer.playerName || "").toLowerCase());
         if (!already) {
-          await push(ref(db, `career_team_management/${buyingClub}/squad`), { name: offer.playerName, role: "reserve", signedAs: "freeAgent" });
+          const slot = freeSlot((await getWageBudgetInfo(buyingClub)).players);
+          if (!slot) { setActionError("That squad has no empty slot."); setProcessing(false); return; }
+          await push(ref(db, `career_team_management/${buyingClub}/squad`), { name: offer.playerName, ...slot, signedAs: "freeAgent" });
         }
         await update(ref(db, `${PATHS.transfers}/negotiations/${offer.id}`), { status: "accepted", acceptedAt: Date.now() });
         setProcessing(false);
         return;
       }
 
-      if (offer.type === "swap" && offer.investorId) {
-        const cashDue = Number((offer.cashAddOn || "0").replace(/[^0-9.]/g, ""));
-        const card = (await get(ref(db, `career_investors/${offer.investorId}`))).val();
-        if (cashDue > 0 && (!card || capitalOf(card) < cashDue)) { setActionError("The investor does not have enough capital."); setProcessing(false); return; }
-      }
-
       if (offer.type === "swap") {
-        // Move the requesting club's player to the target club, and vice versa —
-        // a real two-way squad swap, same as buy/loan but in both directions.
-        const moveOne = async (fromClub, toClub, playerName) => {
-          const snap = await get(ref(db, `career_team_management/${fromClub}/squad`));
-          const data = snap.val();
-          if (!data) return;
-          for (const [key, p] of Object.entries(data)) {
-            if (p.name === playerName) {
-              await remove(ref(db, `career_team_management/${fromClub}/squad/${key}`));
-              const { loanStatus, loanClub, loanFrom, ...cleanPlayer } = p;
-              await push(ref(db, `career_team_management/${toClub}/squad`), cleanPlayer);
-              break;
-            }
-          }
-        };
-        await moveOne(offer.swapPlayerClub, sellingClub, offer.swapPlayerName); // their new player, from the requester
-        await moveOne(sellingClub, buyingClub, offer.playerName); // the requester's new player, from the accepting club
+        const due = Number((offer.cashAddOn || "0").replace(/[^0-9.]/g, ""));
+        if (due > 0) {
+          const fit = checkTransferFits(await getTeamBalance(buyingClub), due);
+          if (!fit.ok) { setActionError(fit.message); setProcessing(false); return; }
+        }
+        // A two-way move, checked and written together.
+        const swapWrites = await planMoves([
+          { from: offer.swapPlayerClub, to: sellingClub, playerName: offer.swapPlayerName },
+          { from: sellingClub, to: buyingClub, playerName: offer.playerName },
+        ]);
+        await update(ref(db), swapWrites);
 
         const cash = Number((offer.cashAddOn || "0").replace(/[^0-9.]/g, ""));
         if (cash > 0) {
           const source = `${offer.swapPlayerName} ⇄ ${offer.playerName}`;
-          if (offer.investorId) {
-            await set(ref(db, `career_investors/${offer.investorId}/transactions/neg_${offer.id}`), { type: "expense", amount: cash, source, createdAt: Date.now() });
-          } else {
-            await push(ref(db, `career_team_management/${buyingClub}/finance/transactions`), {
-              type: "expense", category: "Player Swap Cash", source, amount: cash, month: monthName, monthIndex, year, createdAt: Date.now(), negotiationId: offer.id,
-            });
-          }
+          await push(ref(db, `career_team_management/${buyingClub}/finance/transactions`), {
+            type: "expense", category: "Player Swap Cash", source, amount: cash, month: monthName, monthIndex, year, createdAt: Date.now(), negotiationId: offer.id,
+          });
           await push(ref(db, `career_team_management/${sellingClub}/finance/transactions`), {
             type: "income", category: "Player Swap Cash", source: `${offer.swapPlayerName} ⇄ ${offer.playerName}`, amount: cash, month: monthName, monthIndex, year, createdAt: Date.now(), negotiationId: offer.id,
           });
@@ -750,19 +735,19 @@ function NegotiationCard({ offer, isOwn, isAdmin, manager, windowOpen, onViewCon
 
       // Transfer budget: a buy, loan or auction deal must fit in the buyer's budget (70% of its balance),
       // read fresh at the moment the deal settles. Nothing is charged or moved if it does not.
-      if (offer.investorId && amt > 0) {
-        const card = (await get(ref(db, `career_investors/${offer.investorId}`))).val();
-        if (!card || capitalOf(card) < amt) { setActionError("The investor does not have enough capital."); setProcessing(false); return; }
-      } else if (buyingClub && amt > 0) {
+      if (buyingClub && amt > 0) {
         const fit = checkTransferFits(await getTeamBalance(buyingClub), amt);
         if (!fit.ok) { setActionError(fit.message); setProcessing(false); return; }
       }
 
-      if (offer.investorId && amt > 0) {
-        await set(ref(db, `career_investors/${offer.investorId}/transactions/neg_${offer.id}`), {
-          type: "expense", amount: amt, source: `Bought ${offer.playerName} for ${buyingClub}`, createdAt: Date.now(),
-        });
-      } else if (buyingClub && amt > 0) {
+      // Check there is room before any money moves.
+      const price = Number((offer.buyBackPrice || "").replace(/[^0-9.]/g, ""));
+      const moveWrites = offer.type === "buy"
+        ? await planMoves([{ from: sellingClub, to: buyingClub, playerName: offer.playerName, patch: price > 0 ? { buyBack: { club: sellingClub, price } } : {} }])
+        : offer.type === "loan" ? await planLoan(sellingClub, buyingClub, offer.playerName, { callBack: !!offer.callBack })
+        : {};
+
+      if (buyingClub && amt > 0) {
         await push(ref(db, `career_team_management/${buyingClub}/finance/transactions`), {
           type: "expense", category: "Player Purchase", source: offer.playerName, amount: amt, month: monthName, monthIndex, year, createdAt: Date.now(), negotiationId: offer.id,
         });
@@ -773,37 +758,7 @@ function NegotiationCard({ offer, isOwn, isAdmin, manager, windowOpen, onViewCon
         });
       }
 
-      const playerName = offer.playerName;
-      const lendingClub = sellingClub;
-      const borrowingClub = buyingClub;
-
-      if (offer.type === "buy") {
-        const sellingSnap = await get(ref(db, `career_team_management/${lendingClub}/squad`));
-        const sellingData = sellingSnap.val();
-        if (sellingData) {
-          for (const [key, p] of Object.entries(sellingData)) {
-            if (p.name === playerName) {
-              await remove(ref(db, `career_team_management/${lendingClub}/squad/${key}`));
-              const { loanStatus, loanClub, loanFrom, ...cleanPlayer } = p;
-              await push(ref(db, `career_team_management/${borrowingClub}/squad`), cleanPlayer);
-              break;
-            }
-          }
-        }
-      } else if (offer.type === "loan") {
-        const sellingSnap = await get(ref(db, `career_team_management/${lendingClub}/squad`));
-        const sellingData = sellingSnap.val();
-        if (sellingData) {
-          for (const [key, p] of Object.entries(sellingData)) {
-            if (p.name === playerName) {
-              await update(ref(db, `career_team_management/${lendingClub}/squad/${key}`), { role: "reserve", loanStatus: "out", loanClub: borrowingClub });
-              const { loanStatus, loanClub, loanFrom, ...cleanPlayer } = p;
-              await push(ref(db, `career_team_management/${borrowingClub}/squad`), { ...cleanPlayer, role: "reserve", loanStatus: "in", loanFrom: lendingClub });
-              break;
-            }
-          }
-        }
-      }
+      if (Object.keys(moveWrites).length) await update(ref(db), moveWrites);
       await update(ref(db, `${PATHS.transfers}/negotiations/${offer.id}`), { status: "accepted", acceptedAt: Date.now() });
     } catch (e) { setActionError("Failed: " + e.message); }
     setProcessing(false);
@@ -834,12 +789,7 @@ function NegotiationCard({ offer, isOwn, isAdmin, manager, windowOpen, onViewCon
   }
 
   return (
-    <div style={{ padding: "24px 28px", background: isOwn ? "rgba(255,20,147,0.1)" : "rgba(255,255,255,0.03)", border: offer.investorId ? "2px solid #ffd166" : `1px solid ${isOwn ? "rgba(255,20,147,0.4)" : "rgba(255,255,255,0.08)"}`, borderRadius: "20px", marginBottom: "14px" }}>
-      {offer.investorId && (
-        <div style={{ color: "#ffd166", fontWeight: 700, fontSize: "1.4rem", marginBottom: "12px" }}>
-          🏦 {offer.investorName} requested to {offer.type} {offer.playerName} for {offer.fromClub}
-        </div>
-      )}
+    <div style={{ padding: "24px 28px", background: isOwn ? "rgba(255,20,147,0.1)" : "rgba(255,255,255,0.03)", border: `1px solid ${isOwn ? "rgba(255,20,147,0.4)" : "rgba(255,255,255,0.08)"}`, borderRadius: "20px", marginBottom: "14px" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "14px" }}>
         <div style={{ color: "#fff", fontWeight: 700, fontSize: offer.type === "swap" ? "1.8rem" : "2.6rem", lineHeight: 1.2 }}>
           {offer.type === "swap" ? <>{offer.swapPlayerName} <span style={{ color: "#44aaff" }}>⇄</span> {offer.playerName}</> : offer.playerName}
@@ -867,6 +817,11 @@ function NegotiationCard({ offer, isOwn, isAdmin, manager, windowOpen, onViewCon
           </div>
         ))}
       </div>
+      {(offer.buyBackPrice || offer.callBack) && (
+        <div style={{ marginTop: "12px", color: "#fff", fontWeight: 700, fontSize: "1.1rem" }}>
+          {offer.buyBackPrice ? `Buy-back clause: ${offer.buyBackPrice}` : "Call-back clause included"}
+        </div>
+      )}
       <button
         onClick={() => onViewContract && onViewContract(offer)}
         style={{ width: "100%", marginTop: "12px", padding: "12px", background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: "12px", color: "rgba(255,255,255,0.7)", fontWeight: 700, fontSize: "0.9rem", textAlign: "center", cursor: "pointer" }}
@@ -886,7 +841,7 @@ function NegotiationCard({ offer, isOwn, isAdmin, manager, windowOpen, onViewCon
       )}
       {(offer.type === "freeAgent"
         ? isAdmin
-        : (isAdmin || (manager && manager.role !== "investor" && (offer.toClub === manager.team || offer.playerClub === manager.team) && offer.fromClub !== manager.team))
+        : (isAdmin || (sellsHere && offer.fromClub !== seller))
       ) && offer.status === "pending" && (windowOpen || offer.type === "freeAgent") && (
         <div style={{ display: "flex", gap: "12px", marginTop: "16px" }}>
           <button onClick={handleAccept} disabled={processing} style={{ flex: 1, padding: "12px", background: processing ? "rgba(0,204,102,0.2)" : "#00cc66", border: "none", borderRadius: "12px", color: "#fff", fontWeight: 700, fontSize: "1rem", cursor: processing ? "not-allowed" : "pointer" }}>
@@ -950,6 +905,11 @@ function SigningCard({ offer, isAdmin, onViewContract }) {
           </div>
         ))}
       </div>
+      {(offer.buyBackPrice || offer.callBack) && (
+        <div style={{ marginTop: "12px", color: "#fff", fontWeight: 700, fontSize: "1.1rem" }}>
+          {offer.buyBackPrice ? `Buy-back clause: ${offer.buyBackPrice}` : "Call-back clause included"}
+        </div>
+      )}
       <button
         onClick={() => onViewContract && onViewContract(offer)}
         style={{ width: "100%", marginTop: "12px", padding: "12px", background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: "12px", color: "rgba(255,255,255,0.7)", fontWeight: 700, fontSize: "0.9rem", textAlign: "center", cursor: "pointer" }}
@@ -1089,6 +1049,11 @@ export default function TransferMarketPage() {
   const { isAdmin, investor, teamIconsCache } = useAdmin();
   const manager = useBuyer();
   // An investor needs a team selected before he can send anything.
+  function openClause() {
+    if (investor && !manager?.team) { alert("Add a football club to an investor's assets first."); return; }
+    setShowClause(true);
+  }
+
   function openBuySell(mode) {
     if (investor && !manager?.team) { alert("Add a football club to an investor's assets first."); return; }
     setBuySellMode(mode);
@@ -1100,6 +1065,11 @@ export default function TransferMarketPage() {
 
   const [playersLoaded, setPlayersLoaded] = useState({ topTargets: false, freeAgents: false, auction: false });
   const [negsLoaded, setNegsLoaded] = useState(false);
+  const [showClause, setShowClause] = useState(false);
+  const [managedClubs, setManagedClubs] = useState(null);
+  useEffect(() => onValue(ref(db, PATHS.accounts), snap => {
+    setManagedClubs(new Set(Object.values(snap.val() || {}).filter(a => a.role === "manager" && a.team).map(a => a.team)));
+  }), []);
 
   const [players, setPlayers]           = useState({});
   const [auctionBids, setAuctionBids]   = useState({});
@@ -1185,7 +1155,7 @@ export default function TransferMarketPage() {
       onValue(ref(db, `${PATHS.transfers}/auction/${p.id}/bids`), snap => {
         const data = snap.val();
         const bids = data ? Object.values(data) : [];
-        const uniqueManagers = [...new Set(bids.map(b => b.fromManagerUid))].length;
+        const uniqueManagers = [...new Set(bids.map(b => b.fromClub || b.fromManagerUid))].length;
         setAuctionBids(prev => ({ ...prev, [p.id]: uniqueManagers }));
       })
     );
@@ -1413,14 +1383,22 @@ export default function TransferMarketPage() {
                     🔄 LOAN PLAYER
                   </button>
                 </div>
+                <div style={{ display: "flex", gap: "12px" }}>
+                <button
+                  onClick={openClause}
+                  style={{ flex: 1, padding: "18px", background: "#b388ff", border: "none", borderRadius: "14px", color: "#000", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.4rem", letterSpacing: "2px", cursor: "pointer", boxShadow: "0 4px 20px rgba(179,136,255,0.3)" }}
+                >
+                  📜 RELEASE CLAUSE
+                </button>
                 <button
                   onClick={() => openBuySell("swap")}
-                  style={{ width: "100%", padding: "18px", background: "#44aaff", border: "none", borderRadius: "14px", color: "#000", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.4rem", letterSpacing: "2px", cursor: "pointer", boxShadow: "0 4px 20px rgba(68,170,255,0.3)" }}
+                  style={{ flex: 1, padding: "18px", background: "#44aaff", border: "none", borderRadius: "14px", color: "#000", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.4rem", letterSpacing: "2px", cursor: "pointer", boxShadow: "0 4px 20px rgba(68,170,255,0.3)" }}
                   onMouseOver={e => e.currentTarget.style.background = "#2e8fe0"}
                   onMouseOut={e => e.currentTarget.style.background = "#44aaff"}
                 >
                   🔃 SWAP PLAYER
                 </button>
+                </div>
               </>
             )}
             <button
@@ -1479,11 +1457,10 @@ export default function TransferMarketPage() {
             </div>
           </div>
 
-        ) : tab === "clauses" ? (
-          <ReleaseClausesTab buyer={manager} isAdmin={isAdmin} windowOpen={windowOpen} />
-
         ) : tab === "negotiations" ? (
           <div style={{ width: "100%" }}>
+            <ReleaseClauseCards buyer={manager} isAdmin={isAdmin} />
+            {!isAdmin && <BuyBackCards buyer={manager} />}
             <FilterSortBar
               filterName={filterName} setFilterName={setFilterName}
               filterClub={filterClub} setFilterClub={setFilterClub}
@@ -1503,7 +1480,7 @@ export default function TransferMarketPage() {
                 )}
               </div>
             ) : filteredNegotiations.map(offer => (
-              <NegotiationCard key={offer.id} offer={offer} isOwn={offer.fromManagerUid === manager?.uid} isAdmin={isAdmin} manager={manager} windowOpen={windowOpen} onViewContract={setViewingContract} />
+              <NegotiationCard key={offer.id} offer={offer} isOwn={offer.fromManagerUid === manager?.uid} isAdmin={isAdmin} manager={manager} managedClubs={managedClubs} windowOpen={windowOpen} onViewContract={setViewingContract} />
             ))}
           </div>
 
@@ -1697,7 +1674,10 @@ export default function TransferMarketPage() {
                             <button onClick={() => openBuySell("buy")} style={{ flex: 1, padding: "16px", background: "#00cc66", border: "none", borderRadius: "14px", color: "#000", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.3rem", letterSpacing: "1px", cursor: "pointer" }}>💰 Send Buy Offer</button>
                             <button onClick={() => openBuySell("loan")} style={{ flex: 1, padding: "16px", background: "#ffaa44", border: "none", borderRadius: "14px", color: "#000", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.3rem", letterSpacing: "1px", cursor: "pointer" }}>🔄 Send Loan Offer</button>
                           </div>
-                          <button onClick={() => openBuySell("swap")} style={{ width: "100%", padding: "16px", background: "#44aaff", border: "none", borderRadius: "14px", color: "#000", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.3rem", letterSpacing: "1px", cursor: "pointer" }}>🔃 Send Swap Offer</button>
+                          <div style={{ display: "flex", gap: "12px" }}>
+                            <button onClick={openClause} style={{ flex: 1, padding: "16px", background: "#b388ff", border: "none", borderRadius: "14px", color: "#000", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.3rem", letterSpacing: "1px", cursor: "pointer" }}>📜 Release Clause</button>
+                            <button onClick={() => openBuySell("swap")} style={{ flex: 1, padding: "16px", background: "#44aaff", border: "none", borderRadius: "14px", color: "#000", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.3rem", letterSpacing: "1px", cursor: "pointer" }}>🔃 Send Swap Offer</button>
+                          </div>
                         </>
                       )}
                       <button onClick={() => openBuySell("freeAgent")} style={{ width: "100%", padding: "16px", background: "#FF1493", border: "none", borderRadius: "14px", color: "#000", fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.3rem", letterSpacing: "1px", cursor: "pointer" }}>🆓 Sign Free Agent</button>
@@ -1810,6 +1790,10 @@ export default function TransferMarketPage() {
             isAdmin={isAdmin}
           />
         )}
+      </Modal>
+
+      <Modal active={showClause} onClose={() => setShowClause(false)} wide>
+        {showClause && <ReleaseClauseSearch buyer={manager} />}
       </Modal>
 
       <Modal active={showBuySellModal} onClose={() => setShowBuySellModal(false)} wide>

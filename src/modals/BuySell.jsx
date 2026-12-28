@@ -26,6 +26,8 @@ export default function BuySellModal({ mode, manager, onClose }) {
   const [loanAmount, setLoanAmount] = useState("");
   const [buyOptionClause, setBuyOptionClause] = useState("");
   const [addOns, setAddOns] = useState("");
+  const [buyBackPrice, setBuyBackPrice] = useState("");
+  const [callBack, setCallBack] = useState(false);
   const [sending, setSending] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState("");
@@ -127,7 +129,6 @@ export default function BuySellModal({ mode, manager, onClose }) {
         fromManagerUid: manager.uid,
         fromManagerName: manager.username,
         status: "pending",
-        ...(manager.role === "investor" ? { investorId: manager.investorId, investorName: manager.investorName } : {}),
         createdAt: Date.now(),
       };
 
@@ -136,10 +137,12 @@ export default function BuySellModal({ mode, manager, onClose }) {
         if (addOns.trim()) offer.addOns = addOns.trim();
       } else if (mode === "buy") {
         offer.offerAmount = `€${formatWithCommas(bidAmount)}`;
+        if (parseCommaValue(buyBackPrice) > 0) offer.buyBackPrice = `€${formatWithCommas(buyBackPrice)}`;
         if (addOns.trim()) offer.addOns = addOns.trim();
       } else if (mode === "loan") {
         offer.loanAmount = `€${formatWithCommas(loanAmount)}`;
         offer.loanTerm = "1 Season";
+        if (callBack) offer.callBack = true;
         if (buyOptionClause) offer.buyOptionClause = `€${formatWithCommas(buyOptionClause)}`;
         if (addOns.trim()) offer.addOns = addOns.trim();
       } else if (mode === "swap") {
@@ -300,8 +303,19 @@ export default function BuySellModal({ mode, manager, onClose }) {
             </div>
           )}
 
+          {mode === "buy" && (
+            <div style={{ marginBottom: "18px" }}>
+              <label style={labelStyle}>Buy-back Clause (€) <span style={{ color: "rgba(255,255,255,0.3)" }}>(optional)</span></label>
+              <input value={buyBackPrice} onChange={handleNumberInput(setBuyBackPrice)} placeholder="Price the seller can re-sign him for, forever" style={inputStyle} />
+            </div>
+          )}
+
           {mode === "loan" && (
             <>
+              <label style={{ display: "flex", gap: "12px", alignItems: "center", color: "#fff", fontSize: "1.1rem", marginBottom: "18px", cursor: "pointer" }}>
+                <input type="checkbox" checked={callBack} onChange={e => setCallBack(e.target.checked)} style={{ width: "26px", height: "26px", flexShrink: 0 }} />
+                Call-back clause: the owner can cancel the loan and bring him back at any time
+              </label>
               <div style={{ marginBottom: "18px" }}>
                 <label style={labelStyle}>Loan Term</label>
                 <div style={{ ...inputStyle, background: "rgba(255,255,255,0.03)", color: "rgba(255,255,255,0.6)", cursor: "default" }}>1 Season (fixed)</div>

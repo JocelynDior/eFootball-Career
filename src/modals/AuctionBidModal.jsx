@@ -110,18 +110,18 @@ export default function AuctionBidModal({ player, playerId, onClose, isAdmin }) 
 
   const leadingBid = bids[0] || null;
   const leadingRaw = leadingBid ? (leadingBid.bidAmountRaw || 0) : startingBidRaw;
-  const interestedCount = [...new Set(bids.map(b => b.fromManagerUid))].length;
+  const interestedCount = [...new Set(bids.map(b => b.fromClub || b.fromManagerUid))].length;
 
   // For managers: find their own latest bid (by most recent createdAt)
   const myBid = manager
     ? [...bids]
-        .filter(b => b.fromManagerUid === manager.uid)
+        .filter(b => b.fromManagerUid === manager.uid && b.fromClub === manager.team)
         .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0] || null
     : null;
 
   // Unique interested managers for display — no amounts shown to managers
   const interestedManagers = bids.reduce((acc, b) => {
-    if (!acc.find(x => x.fromManagerUid === b.fromManagerUid)) {
+    if (!acc.find(x => x.fromManagerUid === b.fromManagerUid && x.fromClub === b.fromClub)) {
       acc.push({ fromManagerUid: b.fromManagerUid, fromManagerName: b.fromManagerName, fromClub: b.fromClub });
     }
     return acc;
@@ -137,7 +137,6 @@ export default function AuctionBidModal({ player, playerId, onClose, isAdmin }) 
 
   async function handleBid() {
     if (!manager) { setError("You must be logged in."); return; }
-    if (manager.role === "investor") { setError("Investors buy with offers or release clauses, not auctions."); return; }
     const amt = parseRaw(bidInput);
     if (!amt || amt <= 0) {
       setError("Please enter a valid bid amount.");
@@ -175,7 +174,7 @@ export default function AuctionBidModal({ player, playerId, onClose, isAdmin }) 
       let existingBidKey = null;
       if (existingData) {
         for (const [k, v] of Object.entries(existingData)) {
-          if (v.fromManagerUid === manager.uid) { existingBidKey = k; break; }
+          if (v.fromManagerUid === manager.uid && v.fromClub === manager.team) { existingBidKey = k; break; }
         }
       }
 

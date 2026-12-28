@@ -494,7 +494,7 @@ export async function releasePlayer(team, playerId, { by = "manager" } = {}) {
       message = `${p.name || "The player"} went back to ${lender || "his club"}.`;
     } else {
       // Everything about the player travels with him, except his contract and his place in this squad.
-      const { contract, role, slotIndex, squadRole, loanStatus, loanClub, loanFrom, id, ...profile } = p;
+      const { contract, role, slotIndex, squadRole, loanStatus, loanClub, loanFrom, buyBack, callBack, id, ...profile } = p;
       updates[`${FREE_AGENTS_PATH}/${playerId}`] = {
         ...profile,
         wagePerSeason: Number(p.wagePerSeason) || 0, // the admin can change wage and value on the Free Agents tab
@@ -543,6 +543,47 @@ export function firstFreeSlot(players, now = Date.now()) {
   return null;
 }
 
+// Players who are counted but sit in no real slot: no section, a slot out of range or already taken (players
+// copied in by a transfer), or a 4th reserve. Returns the multi-path updates that move them into empty slots.
+export function slotFixes(players, now = Date.now()) {
+  const taken = { starting: new Set(), bench: new Set() };
+  const reserves = [];
+  const homeless = [];
+  for (const p of activePlayers(players, now)) {
+    if (p.role === "reserve") reserves.push(p);
+    else if (taken[p.role]) {
+      const size = p.role === "starting" ? STARTING_COUNT : BENCH_COUNT;
+      const i = p.slotIndex;
+      if (Number.isInteger(i) && i >= 0 && i < size && !taken[p.role].has(i)) taken[p.role].add(i);
+      else homeless.push(p);
+    } else homeless.push(p);
+  }
+  reserves.sort((a, b) => (Number(a.slotIndex) || 0) - (Number(b.slotIndex) || 0));
+  homeless.push(...reserves.splice(RESERVE_MAX));
+
+  let kept = reserves.length;
+  let nextReserve = reserves.reduce((m, p) => Math.max(m, Number(p.slotIndex) || 0), -1) + 1;
+  const updates = {};
+  for (const p of homeless) {
+    let slot = null;
+    if (kept < RESERVE_MAX && p.role !== "reserve") { slot = { role: "reserve", slotIndex: nextReserve++ }; kept++; }
+    for (const [role, count] of [["bench", BENCH_COUNT], ["starting", STARTING_COUNT]]) {
+      for (let i = 0; !slot && i < count; i++) if (!taken[role].has(i)) { slot = { role, slotIndex: i }; taken[role].add(i); }
+    }
+    if (!slot) continue; // no empty slot left anywhere
+    updates[`${p.id}/role`] = slot.role;
+    updates[`${p.id}/slotIndex`] = slot.slotIndex;
+  }
+  return updates;
+}
+
+// Where a new arrival goes. The squad is only full when there is no empty slot left (null).
+export function freeSlot(players, now = Date.now()) {
+  const fixes = slotFixes(players, now);
+  const settled = (players || []).map((p) => (fixes[`${p.id}/role`] ? { ...p, role: fixes[`${p.id}/role`], slotIndex: fixes[`${p.id}/slotIndex`] } : p));
+  return firstFreeSlot(settled, now);
+}
+
 // SIGN a free agent. No signing fee, only his wage (set by the admin) is paid, as the usual daily wage record.
 // He joins the squad with the contract signed and registered on the spot. Checks (nothing is written if one fails):
 //   wage and value set by the admin · squad not full (SQUAD_MAX) · a free squad number · the wage fits the wage budget.
@@ -562,7 +603,8 @@ export async function signFreeAgent(team, freeAgentId, { squadNumber = null, by 
 
     const now = Date.now();
     const { balance, players } = await getWageBudgetInfo(team);
-    if (activePlayers(players, now).length >= SQUAD_MAX) return { ok: false, message: `Your squad is full (${SQUAD_MAX} players).` };
+    const slot = freeSlot(players, now);
+    if (!slot) return { ok: false, message: `Your squad is full (${SQUAD_MAX} players).` };
 
     const number = squadNumber === null || squadNumber === "" ? suggestSquadNumber(players, fa.squadNumber, now) : Number(squadNumber);
     const numberCheck = checkSquadNumber(players, null, number, now);
@@ -572,9 +614,6 @@ export async function signFreeAgent(team, freeAgentId, { squadNumber = null, by 
     if (!fit.ok) {
       return { ok: false, message: fit.message, kind: "wage", remaining: fit.remaining, needed: wage, outstanding: Math.max(0, Math.ceil(wage - fit.remaining)) };
     }
-
-    const slot = firstFreeSlot(players, now);
-    if (!slot) return { ok: false, message: "There is no free place in your squad for him." };
 
     // Claim him. Whoever sees him here at commit time gets him; everyone else sees nothing.
     let claimed = null;

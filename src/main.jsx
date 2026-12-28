@@ -2,21 +2,23 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 
-// Mobile gets the original fixed-1200px-canvas-scaled-down treatment (the compact
-// look); desktop gets a real fluid layout instead of being stuck on that same
+// Mobile gets a canvas sized from the phone's width and scaled down to fit
+// it; desktop gets a real fluid layout instead of being stuck on that same
 // rigid canvas. Explicit min/max-scale bounds stop mobile Safari's habit of
 // carrying over a remembered zoom level into new tabs — pinch-zoom still works,
 // it just always *starts* at the same calculated zoomed-out level.
 const MOBILE_BREAKPOINT = 900;
 const isMobile = window.screen.width < MOBILE_BREAKPOINT;
 
+// About twice the phone's own width (never under 780px or over 1200px), so text stays readable.
+const designWidth = Math.min(1200, Math.max(780, window.screen.width * 2));
+
 if (isMobile) {
-  const designWidth = 1200;
   const screenWidth = window.screen.width;
   const scale = Math.min(1.0, Math.max(0.3, screenWidth / designWidth));
   const meta = document.createElement("meta");
   meta.name = "viewport";
-  meta.content = `width=1200, initial-scale=${scale}, minimum-scale=${Math.max(0.2, scale - 0.3)}, maximum-scale=5, user-scalable=yes`;
+  meta.content = `width=${designWidth}, initial-scale=${scale}, minimum-scale=${Math.max(0.2, scale - 0.3)}, maximum-scale=5, user-scalable=yes`;
   document.head.appendChild(meta);
 }
 
@@ -25,8 +27,8 @@ style.textContent = `
   @import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;500;600;700;800&display=swap');
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
   ${isMobile ? `
-  html { min-width: 1200px; }
-  body { min-width: 1200px; }
+  html { min-width: ${designWidth}px; }
+  body { min-width: ${designWidth}px; }
   ` : `
   /* Fluid root font-size on desktop — rem-based sizing scales smoothly with viewport width */
   html { font-size: clamp(15px, 0.85vw + 8px, 20px); }

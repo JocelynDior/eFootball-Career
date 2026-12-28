@@ -5,7 +5,7 @@ import { ref, update, onValue } from "firebase/database";
 import {
   SQUAD_ROLES, SQUAD_MAX, CONTRACT_DAYS, FIRST_SIGNING_FEE, SIGNING_CONTRACT_DAYS, EXPIRED_MESSAGE,
   isComplete, isExpired, isRegistered, daysLeft, getStatus, STATUS_LABELS, squadRoleLabel,
-  squadCounts, checkRoleLimit, checkSquadNumber, signContract, renewContract, deletePlayer, releasePlayer, checkWageBudgetFor,
+  freeSlot, checkRoleLimit, checkSquadNumber, signContract, renewContract, deletePlayer, releasePlayer, checkWageBudgetFor,
 } from "../utils/squadContracts";
 import { checkWageFits } from "../utils/budgets";
 
@@ -147,7 +147,7 @@ export default function PlayerContractModal({ team, player = null, role = "reser
     }
     const r = checkRoleLimit(allPlayers, selfId, form.squadRole, now);
     if (!r.ok) return { ok: false, message: r.message };
-    if (!selfId && squadCounts(allPlayers, now).total >= SQUAD_MAX) {
+    if (!selfId && !freeSlot(allPlayers, now)) {
       return { ok: false, message: `The squad is full (${SQUAD_MAX} players).` };
     }
     const id = selfId || `${role}_${slotIndex}_${Date.now()}`;

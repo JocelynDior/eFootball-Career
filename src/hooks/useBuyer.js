@@ -3,7 +3,7 @@ import { db } from "../firebase";
 import { ref, onValue } from "firebase/database";
 import { useAdmin } from "../context/AdminContext";
 
-// Who is buying on the transfer market: the manager, or an investor buying for a club it owns.
+// Who is buying on the transfer market: the manager, or an investor acting as one of the clubs they own.
 export function useBuyer() {
   const { manager, investor } = useAdmin();
   const [cards, setCards] = useState({});
@@ -14,11 +14,9 @@ export function useBuyer() {
 
   return useMemo(() => {
     if (!investor) return manager;
-    const owners = Object.entries(cards)
-      .map(([id, c]) => ({ id, name: c.name, clubs: Object.values(c.assets || {}).filter(a => a.isClub).map(a => a.name) }))
-      .filter(o => o.clubs.length);
-    const owner = owners.find(o => o.id === investor.activeInvestor) || owners[0] || null;
-    const team = owner ? (owner.clubs.includes(investor.activeTeam) ? investor.activeTeam : owner.clubs[0]) : null;
-    return { uid: investor.uid, username: investor.username, role: "investor", investorId: owner?.id || null, investorName: owner?.name || null, team, owners };
+    // Every club owned, across all investor profiles, in one list.
+    const clubs = [...new Set(Object.values(cards).flatMap(c => Object.values(c.assets || {}).filter(a => a.isClub).map(a => a.name)))].sort();
+    const team = clubs.includes(investor.activeTeam) ? investor.activeTeam : clubs[0] || null;
+    return { uid: investor.uid, username: investor.username, role: "investor", team, clubs };
   }, [manager, investor, cards]);
 }

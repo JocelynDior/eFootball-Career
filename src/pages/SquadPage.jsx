@@ -4,7 +4,7 @@ import { db, PATHS } from "../firebase";
 import { ref, onValue, update, get } from "firebase/database";
 import { useAdmin } from "../context/AdminContext";
 import {
-  STARTING_COUNT, BENCH_COUNT, RESERVE_MAX, SQUAD_MAX, MIN_REGISTERED,
+  STARTING_COUNT, BENCH_COUNT, RESERVE_MAX, SQUAD_MAX, MIN_REGISTERED, freeSlot, slotFixes,
   activePlayers, expiredPlayers, squadCounts, squadTotals, swapPlayers, movePlayerToSlot,
 } from "../utils/squadContracts";
 import { getSquadFinesSettings, FINE_AMOUNT } from "../utils/squadFines";
@@ -249,6 +249,13 @@ export default function SquadPage() {
     return () => unsub();
   }, [isAdmin]);
 
+  // Move anyone hidden (no real slot) into an empty one, so every counted player can be seen.
+  useEffect(() => {
+    if (!teamPath || !playersLoaded) return;
+    const fixes = slotFixes(players);
+    if (Object.keys(fixes).length) update(ref(db, teamPath), fixes).catch((e) => console.error("Could not tidy the squad", e));
+  }, [players, playersLoaded, teamPath]);
+
   // Derived, never stored. Expired players are left out of slots, counts and totals.
   const active = activePlayers(players, now);
   const startingPlayers = active.filter(p => p.role === "starting");
@@ -276,7 +283,7 @@ export default function SquadPage() {
   })();
 
   const reserveFull = counts.reserve >= RESERVE_MAX;
-  const squadFull = counts.total >= SQUAD_MAX;
+  const squadFull = !freeSlot(players, now);
   const addDisabled = reserveFull || squadFull;
 
   // Fine status: fines on/off and days already fined. The registered count itself is computed above.

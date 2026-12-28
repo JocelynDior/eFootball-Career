@@ -2,7 +2,7 @@ import { createContext, useContext, useState, useEffect, useMemo } from "react";
 import { verifyAdminKey } from "../utils/adminKey";
 import { verifyInvestorKey } from "../utils/investorKey";
 import { db, PATHS } from "../firebase";
-import { ref, onValue, set, update } from "firebase/database";
+import { ref, onValue, get, set, update } from "firebase/database";
 import { LOCAL_TEAM_ICONS } from "../utils/teamIcons";
 
 const AdminContext = createContext();
@@ -104,35 +104,44 @@ export function AdminProvider({ children }) {
     setInvestorUid(uid);
   }
 
+  // Never leave the button on "Please wait": give up after 15 seconds and say why.
+  function withTimeout(promise) {
+    return Promise.race([
+      promise,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("The server did not answer. Check your internet connection and try again.")), 15000)),
+    ]);
+  }
+
+  async function findInvestor(email) {
+    const snap = await withTimeout(get(ref(db, PATHS.accounts)));
+    return Object.entries(snap.val() || {}).find(
+      ([, a]) => a.role === "investor" && a.email?.toLowerCase() === email.toLowerCase()
+    );
+  }
+
+  const failure = e => ({ success: false, error: /permission/i.test(e.message) ? "The database refused the request (permission denied)." : e.message });
+
   async function registerInvestor({ key, email, password }) {
     if (!verifyInvestorKey(key)) return { success: false, error: "Invalid investor key." };
-    return new Promise(resolve => {
-      onValue(ref(db, PATHS.accounts), snap => {
-        const taken = Object.values(snap.val() || {}).some(
-          a => a.role === "investor" && a.email?.toLowerCase() === email.toLowerCase()
-        );
-        if (taken) return resolve({ success: false, error: "That email already has an investor account." });
-        const uid = "inv_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
-        const data = { username: email.split("@")[0], email, password, role: "investor", createdAt: Date.now() };
-        set(ref(db, `${PATHS.accounts}/${uid}`), data)
-          .then(() => { startInvestorSession(uid, data); resolve({ success: true }); })
-          .catch(err => resolve({ success: false, error: err.message }));
-      }, { onlyOnce: true });
-    });
+    try {
+      if (await findInvestor(email)) return { success: false, error: "That email already has an investor account. Use Sign In instead." };
+      const uid = "inv_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
+      const data = { username: email.split("@")[0], email, password, role: "investor", createdAt: Date.now() };
+      await withTimeout(set(ref(db, `${PATHS.accounts}/${uid}`), data));
+      startInvestorSession(uid, data);
+      return { success: true };
+    } catch (e) { return failure(e); }
   }
 
   async function loginInvestor({ key, email, password }) {
     if (!verifyInvestorKey(key)) return { success: false, error: "Invalid investor key." };
-    return new Promise(resolve => {
-      onValue(ref(db, PATHS.accounts), snap => {
-        const entry = Object.entries(snap.val() || {}).find(
-          ([, a]) => a.role === "investor" && a.email?.toLowerCase() === email.toLowerCase() && a.password === password
-        );
-        if (!entry) return resolve({ success: false, error: "Invalid email or password." });
-        startInvestorSession(entry[0], entry[1]);
-        resolve({ success: true });
-      }, { onlyOnce: true });
-    });
+    try {
+      const entry = await findInvestor(email);
+      if (!entry) return { success: false, error: "No investor account uses that email. Register first." };
+      if (entry[1].password !== password) return { success: false, error: "Wrong password." };
+      startInvestorSession(entry[0], entry[1]);
+      return { success: true };
+    } catch (e) { return failure(e); }
   }
 
   function logoutInvestor() {
@@ -183,7 +192,7 @@ export function AdminProvider({ children }) {
 
   async function registerManager({ email, password, username }) {
     const allRef = ref(db, PATHS.accounts);
-    return new Promise(resolve => {
+    return withTimeout(new Promise((resolve, reject) => {
       onValue(allRef, snap => {
         const data = snap.val() || {};
         const taken = Object.values(data).some(
@@ -198,12 +207,12 @@ export function AdminProvider({ children }) {
           localStorage.setItem("careerManagerSession", JSON.stringify({ uid }));
           resolve({ success: true });
         }).catch(err => resolve({ success: false, error: err.message }));
-      }, { onlyOnce: true });
-    });
+      }, reject, { onlyOnce: true });
+    })).catch(failure);
   }
 
   async function loginManager({ email, password }) {
-    return new Promise(resolve => {
+    return withTimeout(new Promise((resolve, reject) => {
       onValue(ref(db, PATHS.accounts), snap => {
         const data = snap.val() || {};
         const entry = Object.entries(data).find(
@@ -215,8 +224,8 @@ export function AdminProvider({ children }) {
         setManager({ uid, ...accountData });
         localStorage.setItem("careerManagerSession", JSON.stringify({ uid }));
         resolve({ success: true });
-      }, { onlyOnce: true });
-    });
+      }, reject, { onlyOnce: true });
+    })).catch(failure);
   }
 
   function logoutManager() {

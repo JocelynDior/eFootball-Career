@@ -1,8 +1,8 @@
 import { useState, useEffect } from "react";
 import { db } from "../firebase";
 import { ref, onValue, update, remove } from "firebase/database";
-import {
-  FREE_AGENTS_PATH, SQUAD_MAX, activePlayers, getWageBudgetInfo, suggestSquadNumber, checkSquadNumber, signFreeAgent,
+import { freeSlot,
+  FREE_AGENTS_PATH, SQUAD_MAX, getWageBudgetInfo, suggestSquadNumber, checkSquadNumber, signFreeAgent,
 } from "../utils/squadContracts";
 
 // The popup behind a Free Agents card (Transfer Market).
@@ -99,7 +99,7 @@ export default function FreeAgentModal({ player, isAdmin = false, manager = null
     try {
       const { players } = await getWageBudgetInfo(team);
       const now = Date.now();
-      if (activePlayers(players, now).length >= SQUAD_MAX) {
+      if (!freeSlot(players, now)) {
         setError(`Your squad is full (${SQUAD_MAX} players).`);
         setBusy(false);
         return;
