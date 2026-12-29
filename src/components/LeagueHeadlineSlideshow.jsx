@@ -1,13 +1,14 @@
 import { useState, useEffect } from "react";
 import { db } from "../firebase";
-import { ref, onValue } from "firebase/database";
+import { ref } from "firebase/database";
+import { onCached } from "../utils/cache";
 
 export default function LeagueHeadlineSlideshow({ league }) {
   const [headlines, setHeadlines] = useState([]);
   const [idx, setIdx] = useState(0);
 
   useEffect(() => {
-    const unsub = onValue(ref(db, `career_${league}_settings/headlines`), snap => {
+    const unsub = onCached(ref(db, `career_${league}_settings/headlines`), snap => {
       const d = snap.val();
       setHeadlines(d ? Object.entries(d).map(([k, v]) => ({ id: k, ...v })) : []);
       setIdx(0);

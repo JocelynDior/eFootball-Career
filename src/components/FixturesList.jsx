@@ -5,6 +5,7 @@ import { useAdmin } from "../context/AdminContext";
 import Modal from "./Modal";
 import MatchDetailsModal from "../modals/MatchDetailsModal";
 import { uploadToImgBB } from "../utils/imgUpload";
+import { onCached } from "../utils/cache";
 
 function slugifyLeagueKey(name) {
   return (name || "").trim().toLowerCase().replace(/\s+/g, "-");
@@ -114,7 +115,7 @@ export default function FixturesList({ tournamentName, banner = null }) {
   useEffect(() => {
     if (!normalizedTarget) return;
     setInitialLoading(true);
-    const unsub = onValue(ref(db, "career_calendarEvents"), snap => {
+    const unsub = onCached(ref(db, "career_calendarEvents"), snap => {
       const data = snap.val() || {};
       const fixtures = [];
       try {
@@ -151,7 +152,7 @@ export default function FixturesList({ tournamentName, banner = null }) {
   // Bracket image lives in its own dedicated path, independent of calendar data
   useEffect(() => {
     if (!leagueKey) return;
-    const unsub = onValue(ref(db, `career_fixtureBracketImages/${leagueKey}`), snap => {
+    const unsub = onCached(ref(db, `career_fixtureBracketImages/${leagueKey}`), snap => {
       const val = snap.val();
       setBracketImageUrl(typeof val === "string" ? val : "");
     });
@@ -192,7 +193,7 @@ export default function FixturesList({ tournamentName, banner = null }) {
     const unsubscribers = [];
     const merged = {};
     leagues.forEach(lg => {
-      const unsub = onValue(ref(db, `career_${lg}_settings/teamLinks`), snap => {
+      const unsub = onCached(ref(db, `career_${lg}_settings/teamLinks`), snap => {
         const d = snap.val() || {};
         Object.assign(merged, d);
         setTeamLinks({ ...merged });

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { db } from "../firebase";
-import { ref, onValue } from "firebase/database";
+import { ref } from "firebase/database";
+import { onCached } from "./cache";
 
 // Shared season state for every league / cup / super cup page.
 //  - Loads the seasons list + activeSeason from career_<league>_settings
@@ -20,7 +21,7 @@ export default function useSeasonState(league) {
   useEffect(() => {
     picked.current = false;
     setSeasonReady(false);
-    const unsub = onValue(ref(db, `career_${league}_settings`), snap => {
+    const unsub = onCached(ref(db, `career_${league}_settings`), snap => {
       const d = snap.val() || {};
       let list = ["1"];
       if (Array.isArray(d.seasons) && d.seasons.length) list = d.seasons.map(String);

@@ -18,6 +18,7 @@ import FinanceDateFilterModal from "../modals/FinanceDateFilterModal";
 import AdminFinanceModal from "../modals/AdminFinanceModal";
 import { round2, ymd, txDateFields, addLoanPeriod, loanFrequencyLabel, getLoanStats, processClubLoanInstallments, clubDebt } from "../utils/clubLoans";
 import RequestFinanceLoanModal from "../modals/RequestFinanceLoanModal";
+import { onCached } from "../utils/cache";
 
 const TABS = [
   { id: "stadium", label: "OVERVIEW" },
@@ -705,7 +706,7 @@ function TransfersTab({ team, teamIcons, isAdmin }) {
   useEffect(() => {
     if (!team) return;
     setNegsLoaded(false);
-    const unsub = onValue(ref(db, `${PATHS.transfers}/negotiations`), snap => {
+    const unsub = onCached(ref(db, `${PATHS.transfers}/negotiations`), snap => {
       const data = snap.val();
       if (!data) { setNegotiations([]); setNegsLoaded(true); return; }
       const all = Object.entries(data).map(([id, n]) => ({ id, ...n }));
@@ -1795,7 +1796,7 @@ export default function TeamManagementPage() {
 
   // ── Load team icons ────────────────────────────────────────────────
   useEffect(() => {
-    const unsub = onValue(ref(db, PATHS.teamIcons), snap => {
+    const unsub = onCached(ref(db, PATHS.teamIcons), snap => {
       if (snap.val()) setTeamIcons(snap.val());
     });
     return () => unsub();

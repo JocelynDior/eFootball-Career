@@ -8,6 +8,7 @@ import { recalculateTable } from "../utils/tableLogic";
 import { isUefaLeague, normName, linksPath, decodeUefaLinks, linkedNamesFor } from "../utils/uefaLinks";
 import { isKnockoutResult } from "../utils/uefaStage";
 import LeagueTable from "../components/LeagueTable";
+import { onCached } from "../utils/cache";
 
 const GLASS = {
   background: "rgba(255,255,255,0.04)",
@@ -68,7 +69,7 @@ export default function GroupStageModal({ league, season, leagueStyle = false, r
   const [selectedClub, setSelectedClub] = useState("");
 
   useEffect(() => {
-    const unsub = onValue(ref(db, `career_${league}/seasons/season_${season}/groups`), snap => {
+    const unsub = onCached(ref(db, `career_${league}/seasons/season_${season}/groups`), snap => {
       const d = snap.val() || {};
       const list = Object.entries(d).map(([gKey, gVal]) => ({
         key: gKey,
@@ -96,7 +97,7 @@ export default function GroupStageModal({ league, season, leagueStyle = false, r
   }, []);
 
   useEffect(() => {
-    const unsub = onValue(ref(db, `career_${league}_settings/zones`), snap => {
+    const unsub = onCached(ref(db, `career_${league}_settings/zones`), snap => {
       const d = snap.val();
       if (d) { setZones(d.colorZones || []); setDashedLines(d.dashedLines || []); }
     });
@@ -106,7 +107,7 @@ export default function GroupStageModal({ league, season, leagueStyle = false, r
   // Team Linking (UEFA competitions): a group team's results can be saved under other names
   useEffect(() => {
     if (!leagueStyle) return;
-    const unsub = onValue(ref(db, linksPath(league)), snap => setLinks(decodeUefaLinks(snap.val())));
+    const unsub = onCached(ref(db, linksPath(league)), snap => setLinks(decodeUefaLinks(snap.val())));
     return () => unsub();
   }, [league, leagueStyle]);
 

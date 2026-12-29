@@ -1,6 +1,16 @@
+import { useEffect, useRef } from "react";
+
 export default function TabBar({ tabs, activeTab, onTabChange }) {
+  const bar = useRef(null);
+  // Keep the chosen tab in view without moving the page.
+  useEffect(() => {
+    const el = bar.current?.querySelector('[data-active="true"]');
+    if (el) bar.current.scrollTo({ left: el.offsetLeft - (bar.current.clientWidth - el.offsetWidth) / 2, behavior: "smooth" });
+  }, [activeTab]);
+
   return (
-    <div style={{
+    <div ref={bar} style={{
+      position: "relative",
       display: "flex",
       justifyContent: "stretch",
       margin: "0 0 24px",
@@ -16,9 +26,10 @@ export default function TabBar({ tabs, activeTab, onTabChange }) {
       {tabs.map(tab => (
         <button
           key={tab.id}
+          data-active={activeTab === tab.id}
           onClick={() => onTabChange(tab.id)}
           style={{
-            flex: "1 1 0",
+            flex: "1 0 auto",
             background: activeTab === tab.id ? "#FF1493" : "transparent",
             border: "none",
             color: activeTab === tab.id ? "#fff" : "rgba(255,255,255,0.6)",
@@ -32,7 +43,6 @@ export default function TabBar({ tabs, activeTab, onTabChange }) {
             fontFamily: "inherit",
             whiteSpace: "nowrap",
             textAlign: "center",
-            minWidth: 0,
           }}
           onMouseOver={e => { if (activeTab !== tab.id) e.currentTarget.style.background = "rgba(255,255,255,0.1)"; }}
           onMouseOut={e => { if (activeTab !== tab.id) e.currentTarget.style.background = "transparent"; }}

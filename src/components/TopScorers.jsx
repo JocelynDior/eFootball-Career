@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { db } from "../firebase";
 import { ref, onValue } from "firebase/database";
 import { useAdmin } from "../context/AdminContext";
+import { onCached } from "../utils/cache";
 
 const GLASS = {
   background: "rgba(255,255,255,0.06)",
@@ -22,7 +23,7 @@ export default function TopScorers({ league, season, type = "scorer", onAdd, onE
   const label   = type === "scorer" ? "Goals" : "Assists";
 
   useEffect(() => {
-    const unsub = onValue(ref(db, `career_${league}/seasons/season_${season}/${pathKey}`), snap => {
+    const unsub = onCached(ref(db, `career_${league}/seasons/season_${season}/${pathKey}`), snap => {
       const d = snap.val();
       setList(d ? Object.entries(d).map(([k, v]) => ({ key: k, ...v })) : []);
     });

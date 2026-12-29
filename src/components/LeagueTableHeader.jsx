@@ -1,21 +1,10 @@
 import { useAdmin } from "../context/AdminContext";
 
-// Drop-in replacement for SeasonSelector — now lives inside the table header bar
+// The league title bar. The season buttons are in SeasonBar, below the countdowns.
 export default function LeagueTableHeader({
   title,
-  currentSeason,
-  seasons,
-  onPrev,
-  onNext,
-  onAdd,
-  onRename,
-  onSetActive,
-  onDelete,
   onMenuOpen, // callback for 3-dot menu
 }) {
-  const { isAdmin } = useAdmin();
-  const idx = seasons.indexOf(currentSeason);
-
   return (
     <div style={{
       display: "flex",
@@ -42,8 +31,39 @@ export default function LeagueTableHeader({
         {title}
       </span>
 
-      {/* Season selector — centered */}
-      <div style={{ display: "flex", alignItems: "center", gap: 10, flex: 1, justifyContent: "center", flexWrap: "wrap" }}>
+      {/* 3-dot menu */}
+      {onMenuOpen && (
+        <button
+          onClick={onMenuOpen}
+          style={{
+            background: "rgba(255,255,255,0.06)",
+            border: "1px solid rgba(255,20,147,0.3)",
+            borderRadius: "50%",
+            width: 36, height: 36,
+            color: "#fff",
+            cursor: "pointer",
+            display: "flex", alignItems: "center", justifyContent: "center",
+            fontSize: "1.1rem",
+            flexShrink: 0,
+            transition: "all 0.2s",
+          }}
+          onMouseOver={e => e.currentTarget.style.background = "rgba(255,20,147,0.2)"}
+          onMouseOut={e => e.currentTarget.style.background = "rgba(255,255,255,0.06)"}
+        >
+          ⋯
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function SeasonBar({ currentSeason, seasons, onPrev, onNext, onAdd, onRename, onSetActive, onDelete }) {
+  const { isAdmin } = useAdmin();
+  const idx = seasons.indexOf(currentSeason);
+
+  return (
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12, marginBottom: 16 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10 }}>
         <button
           onClick={onPrev}
           disabled={idx <= 0}
@@ -89,9 +109,11 @@ export default function LeagueTableHeader({
           }}
         >›</button>
 
+        </div>
+
         {/* Admin season controls */}
         {isAdmin && (
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "center" }}>
             {[["+ New", onAdd], ["Rename", onRename], ["Set Active", onSetActive]].map(([label, fn]) => (
               <button key={label} onClick={fn} style={{
                 background: "rgba(255,20,147,0.12)",
@@ -123,29 +145,5 @@ export default function LeagueTableHeader({
           </div>
         )}
       </div>
-
-      {/* 3-dot menu */}
-      {onMenuOpen && (
-        <button
-          onClick={onMenuOpen}
-          style={{
-            background: "rgba(255,255,255,0.06)",
-            border: "1px solid rgba(255,20,147,0.3)",
-            borderRadius: "50%",
-            width: 36, height: 36,
-            color: "#fff",
-            cursor: "pointer",
-            display: "flex", alignItems: "center", justifyContent: "center",
-            fontSize: "1.1rem",
-            flexShrink: 0,
-            transition: "all 0.2s",
-          }}
-          onMouseOver={e => e.currentTarget.style.background = "rgba(255,20,147,0.2)"}
-          onMouseOut={e => e.currentTarget.style.background = "rgba(255,255,255,0.06)"}
-        >
-          ⋯
-        </button>
-      )}
-    </div>
   );
 }

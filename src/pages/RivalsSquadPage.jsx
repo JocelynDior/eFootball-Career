@@ -7,6 +7,7 @@ import Navbar from "../components/Navbar";
 import BackgroundVideo from "../components/BackgroundVideo";
 import TabBar from "../components/TabBar";
 import InlineSpinner from "../components/InlineSpinner";
+import { onCached } from "../utils/cache";
 
 const GLASS = {
   background: "rgba(255,255,255,0.04)",
@@ -296,7 +297,7 @@ function ReadOnlyTransfersTab({ team, teamIcons }) {
   useEffect(() => {
     if (!team) return;
     setNegsLoaded(false);
-    const unsub = onValue(ref(db, `${PATHS.transfers}/negotiations`), snap => {
+    const unsub = onCached(ref(db, `${PATHS.transfers}/negotiations`), snap => {
       const data = snap.val();
       setNegotiations(data ? Object.entries(data).map(([id, n]) => ({ id, ...n })) : []);
       setNegsLoaded(true);
@@ -545,7 +546,7 @@ function ReadOnlyTeamModal({ manager, teamIcon, onClose }) {
   const [teamIcons, setTeamIcons] = useState({});
 
   useEffect(() => {
-    const unsub = onValue(ref(db, PATHS.teamIcons), snap => { if (snap.val()) setTeamIcons(snap.val()); });
+    const unsub = onCached(ref(db, PATHS.teamIcons), snap => { if (snap.val()) setTeamIcons(snap.val()); });
     return () => unsub();
   }, []);
 
@@ -657,7 +658,7 @@ export default function RivalsSquadPage() {
       dataReady.current = true;
       if (timerDone.current) setLoading(false);
     });
-    const iconUnsub = onValue(ref(db, PATHS.teamIcons), snap => { if (snap.val()) setTeamIcons(snap.val()); });
+    const iconUnsub = onCached(ref(db, PATHS.teamIcons), snap => { if (snap.val()) setTeamIcons(snap.val()); });
     return () => { unsub(); iconUnsub(); };
   }, []);
 

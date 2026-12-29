@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { db, PATHS } from "../firebase";
-import { ref, onValue, remove, set, push, get } from "firebase/database";
+import { ref, remove, set, push, get } from "firebase/database";
 import { useAdmin } from "../context/AdminContext";
 
 import Navbar from "../components/Navbar";
@@ -23,12 +23,13 @@ import UefaSubmitResultModal from "../modals/UefaSubmitResultModal";
 import PendingFixturesModal from "../modals/PendingFixturesModal";
 import LoadingSpinner from "../components/LoadingSpinner";
 import LeagueHeadlineSlideshow from "../components/LeagueHeadlineSlideshow";
-import LeagueTableHeader from "../components/LeagueTableHeader";
+import LeagueTableHeader, { SeasonBar } from "../components/LeagueTableHeader";
 import MatchdayCountdowns from "../components/MatchdayCountdowns";
 import { applyResultToTable } from "../utils/tableLogic";
 import { renameSeason, setActiveSeason, deleteSeason } from "../utils/seasonActions";
 import useSeasonState from "../utils/useSeasonState";
 import useCupTeams from "../hooks/useCupTeams";
+import { onCached } from "../utils/cache";
 
 const LEAGUE = "coupesdefrance";
 const LEAGUE_NAME = "Coupe de France";
@@ -65,7 +66,7 @@ async function updateTopStat(league, season, pathKey, playerName, count, imageUr
 function useStageForDate(dateStr) {
   const [stage, setStage] = useState(null);
   useEffect(() => {
-    const unsub = onValue(ref(db, "career_calendarEvents"), snap => {
+    const unsub = onCached(ref(db, "career_calendarEvents"), snap => {
       const data = snap.val() || {};
       const dayData = data[dateStr];
       let found = null;
@@ -149,7 +150,6 @@ export default function CoupesDeFrancePage() {
   const [results, setResults] = useState([]);
   const [pending, setPending] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [tabLoading, setTabLoading] = useState(false);
   const [tabMode, setTabMode] = useState("table");
 
   const [editTeam, setEditTeam] = useState(undefined);
@@ -170,7 +170,7 @@ export default function CoupesDeFrancePage() {
   const yesterdayMd = useStageForDate(yesterdayStr);
 
   useEffect(() => {
-    const unsub = onValue(ref(db, `career_${LEAGUE}_settings`), snap => {
+    const unsub = onCached(ref(db, `career_${LEAGUE}_settings`), snap => {
       const d = snap.val() || {};
       setTabMode(d.tabMode || "table");
     });
@@ -181,22 +181,20 @@ export default function CoupesDeFrancePage() {
     if (!seasonReady) return;
     setLoading(true);
     const unsubs = [
-      onValue(ref(db, PATHS.table(LEAGUE, season)), snap => {
+      onCached(ref(db, PATHS.table(LEAGUE, season)), snap => {
         setTeams(snap.val() ? Object.entries(snap.val()).map(([k, v]) => ({ key: k, ...v })) : []);
         setLoading(false);
       }),
-      onValue(ref(db, PATHS.results(LEAGUE, season)), snap =>
+      onCached(ref(db, PATHS.results(LEAGUE, season)), snap =>
         setResults(snap.val() ? Object.entries(snap.val()).map(([k, v]) => ({ key: k, ...v })) : [])),
-      onValue(ref(db, PATHS.pendingResults(LEAGUE, season)), snap =>
+      onCached(ref(db, PATHS.pendingResults(LEAGUE, season)), snap =>
         setPending(snap.val() ? Object.entries(snap.val()).map(([k, v]) => ({ key: k, ...v })) : [])),
     ];
     return () => unsubs.forEach(u => u());
   }, [season, seasonReady]);
 
   function handleTabChange(t) {
-    setTabLoading(true);
     setTab(t);
-    setTimeout(() => setTabLoading(false), 400);
   }
 
   async function handleAddSeason() {
@@ -264,14 +262,6 @@ export default function CoupesDeFrancePage() {
       <div style={{ padding: "20px 20px 0" }}>
         <LeagueTableHeader
           title={LEAGUE_NAME}
-          currentSeason={season}
-          seasons={seasons}
-          onPrev={() => { const i = seasons.indexOf(season); if (i > 0) setSeason(seasons[i - 1]); }}
-          onNext={() => { const i = seasons.indexOf(season); if (i < seasons.length - 1) setSeason(seasons[i + 1]); }}
-          onAdd={handleAddSeason}
-          onRename={() => renameSeason(LEAGUE, season, seasons, setSeasons, setSeason, TOURNAMENT_NAME_KEY)}
-          onSetActive={() => setActiveSeason(LEAGUE, season)}
-          onDelete={() => deleteSeason(LEAGUE, TOURNAMENT_NAME_KEY, season, seasons, setSeasons, setSeason)}
           onMenuOpen={isAdmin ? () => setAdminOpen(true) : undefined}
         />
 
@@ -317,11 +307,22 @@ export default function CoupesDeFrancePage() {
           </div>
         )}
 
+        <SeasonBar
+          currentSeason={season}
+          seasons={seasons}
+          onPrev={() => { const i = seasons.indexOf(season); if (i > 0) setSeason(seasons[i - 1]); }}
+          onNext={() => { const i = seasons.indexOf(season); if (i < seasons.length - 1) setSeason(seasons[i + 1]); }}
+          onAdd={handleAddSeason}
+          onRename={() => renameSeason(LEAGUE, season, seasons, setSeasons, setSeason, TOURNAMENT_NAME_KEY)}
+          onSetActive={() => setActiveSeason(LEAGUE, season)}
+          onDelete={() => deleteSeason(LEAGUE, TOURNAMENT_NAME_KEY, season, seasons, setSeasons, setSeason)}
+        />
+
         <TabBar tabs={TABS} activeTab={tab} onTabChange={handleTabChange} />
       </div>
 
       <div style={{ padding: "0 20px 160px" }}>
-        {loading || tabLoading ? <LoadingSpinner /> : (
+        {loading ? <LoadingSpinner /> : (
           <>
             {tab === "fixtures" && <FixturesList tournamentName="Coupe de France" banner={<UefaStageBanner league={LEAGUE} />} />}
             {tab === "results" && (

@@ -10,6 +10,7 @@ import MatchDetailsModal from "../modals/MatchDetailsModal";
 //  • team names compared ignoring capitals (BAYERN = Bayern) in the filter.
 import { getTeamIcon } from "../utils/teamIcons";
 import UefaStageBanner from "./UefaStageBanner";
+import { onCached } from "../utils/cache";
 
 const GLASS = {
   background: "rgba(255,255,255,0.06)",
@@ -144,7 +145,7 @@ export default function UefaResultsList({ league, season, onEdit, onDelete }) {
 
   useEffect(() => {
     setInitialLoading(true);
-    const unsub = onValue(ref(db, `career_${league}/seasons/season_${season}/results`), snap => {
+    const unsub = onCached(ref(db, `career_${league}/seasons/season_${season}/results`), snap => {
       const d = snap.val();
       const list = d ? Object.entries(d).map(([k, v]) => ({ key: k, ...v })) : [];
       list.sort((a, b) => (b.submittedAt || 0) - (a.submittedAt || 0) || (b.date || "").localeCompare(a.date || ""));
@@ -170,7 +171,7 @@ export default function UefaResultsList({ league, season, onEdit, onDelete }) {
 
   useEffect(() => {
     if (!league) return;
-    const unsub = onValue(ref(db, `career_${league}_settings/teamLinks`), snap => {
+    const unsub = onCached(ref(db, `career_${league}_settings/teamLinks`), snap => {
       setTeamLinks(snap.val() || {});
     });
     return () => unsub();

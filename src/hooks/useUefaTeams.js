@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { db } from "../firebase";
-import { ref, onValue } from "firebase/database";
+import { ref } from "firebase/database";
 import { normName } from "../utils/uefaLinks";
+import { onCached } from "../utils/cache";
 
 // The flat-table teams PLUS every team inside a group
 // (career_<league>/seasons/season_<n>/groups/<g>/teams/<t>), without duplicates.
@@ -11,7 +12,7 @@ export default function useUefaTeams(league, season, flatTeams = []) {
   const [groupTeams, setGroupTeams] = useState([]);
   useEffect(() => {
     if (!league || season === undefined || season === null) return;
-    const unsub = onValue(ref(db, `career_${league}/seasons/season_${season}/groups`), snap => {
+    const unsub = onCached(ref(db, `career_${league}/seasons/season_${season}/groups`), snap => {
       const list = [];
       for (const [gKey, g] of Object.entries(snap.val() || {})) {
         for (const [tKey, t] of Object.entries(g?.teams || {})) {

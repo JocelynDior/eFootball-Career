@@ -21,6 +21,8 @@ import { useBuyer } from "../hooks/useBuyer";
 import { getClubColors } from "../utils/groq";
 import { getTeamBalance } from "../utils/squadContracts";
 import { checkTransferFits } from "../utils/budgets";
+import { onCached } from "../utils/cache";
+import { useNegotiations } from "../hooks/useNegotiations";
 
 // ── Tab definitions ──────────────────────────────────────────────────────────
 const MANAGER_TABS = [
@@ -1064,7 +1066,7 @@ export default function TransferMarketPage() {
   const [tab, setTab] = useState(isAdmin ? ADMIN_DEFAULT_TAB : MANAGER_DEFAULT_TAB);
 
   const [playersLoaded, setPlayersLoaded] = useState({ topTargets: false, freeAgents: false, auction: false });
-  const [negsLoaded, setNegsLoaded] = useState(false);
+  const [showOlder, setShowOlder] = useState(false);
   const [showClause, setShowClause] = useState(false);
   const [managedClubs, setManagedClubs] = useState(null);
   useEffect(() => onValue(ref(db, PATHS.accounts), snap => {
@@ -1073,7 +1075,6 @@ export default function TransferMarketPage() {
 
   const [players, setPlayers]           = useState({});
   const [auctionBids, setAuctionBids]   = useState({});
-  const [negotiations, setNegotiations] = useState([]);
   const [countdowns, setCountdowns]     = useState([]);
   const [headlineImage, setHeadlineImage] = useState("");
   const [transferSlides, setTransferSlides] = useState([]);
@@ -1085,6 +1086,10 @@ export default function TransferMarketPage() {
   const [filterClub, setFilterClub]   = useState("");
   const [filterTypes, setFilterTypes] = useState([]);
   const [sortBy, setSortBy]           = useState("latest");
+
+  // Searching, filtering or sorting looks through every saved offer, not just the recent ones.
+  const needAll = showOlder || !!(filterName || filterClub || filterTypes.length || topTargetsSearch.trim()) || sortBy !== "latest";
+  const { list: negotiations, loaded: negsLoaded, complete: allNegsLoaded } = useNegotiations(needAll);
 
   const [selectedPlayer, setSelectedPlayer]     = useState(null);
   const [selectedPlayerId, setSelectedPlayerId] = useState(null);
@@ -1111,22 +1116,17 @@ export default function TransferMarketPage() {
   useEffect(() => {
     const playerTabs = ["topTargets", "freeAgents", "auction"];
     const unsubs = playerTabs.map(t =>
-      onValue(ref(db, `${PATHS.transfers}/${t}`), snap => {
+      onCached(ref(db, `${PATHS.transfers}/${t}`), snap => {
         const data = snap.val();
         setPlayers(prev => ({ ...prev, [t]: data ? Object.entries(data).map(([k, v]) => ({ id: k, ...v })) : [] }));
         setPlayersLoaded(prev => ({ ...prev, [t]: true }));
       })
     );
-    const negUnsub = onValue(ref(db, `${PATHS.transfers}/negotiations`), snap => {
-      const data = snap.val();
-      setNegotiations(data ? Object.entries(data).map(([k, v]) => ({ id: k, ...v })) : []);
-      setNegsLoaded(true);
-    });
-    const cdUnsub = onValue(ref(db, `${PATHS.globalSettings}/transferCountdowns`), snap => {
+    const cdUnsub = onCached(ref(db, `${PATHS.globalSettings}/transferCountdowns`), snap => {
       const data = snap.val();
       setCountdowns(data ? Object.entries(data).map(([k, v]) => ({ id: k, ...v })) : []);
     });
-    const slidesUnsub = onValue(ref(db, "career_global_settings/transferSlides"), snap => {
+    const slidesUnsub = onCached(ref(db, "career_global_settings/transferSlides"), snap => {
       const data = snap.val();
       if (data) {
         const list = Object.values(data).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -1134,25 +1134,25 @@ export default function TransferMarketPage() {
         setHeadlineImage(list[0]?.imageUrl || "");
       }
     });
-    const iconsUnsub = onValue(ref(db, `${PATHS.teamIcons}`), snap => {
+    const iconsUnsub = onCached(ref(db, `${PATHS.teamIcons}`), snap => {
       if (snap.val()) setTeamIcons(snap.val());
     });
     const winUnsub = onValue(ref(db, `${PATHS.globalSettings}/transferWindowOpen`), snap => {
       const val = snap.val();
       setWindowOpen(val === null || val === undefined ? true : !!val);
     });
-    const reqUnsub = onValue(ref(db, `${PATHS.transfers}/auctionRequests`), snap => {
+    const reqUnsub = onCached(ref(db, `${PATHS.transfers}/auctionRequests`), snap => {
       const data = snap.val();
       setAuctionRequests(data ? Object.entries(data).map(([k, v]) => ({ id: k, ...v })) : []);
     });
-    return () => { unsubs.forEach(u => u()); negUnsub(); cdUnsub(); slidesUnsub(); iconsUnsub(); winUnsub(); reqUnsub(); };
+    return () => { unsubs.forEach(u => u()); cdUnsub(); slidesUnsub(); iconsUnsub(); winUnsub(); reqUnsub(); };
   }, []);
 
   useEffect(() => {
     const auctionPlayers = players.auction || [];
     if (auctionPlayers.length === 0) return;
     const unsubs = auctionPlayers.map(p =>
-      onValue(ref(db, `${PATHS.transfers}/auction/${p.id}/bids`), snap => {
+      onCached(ref(db, `${PATHS.transfers}/auction/${p.id}/bids`), snap => {
         const data = snap.val();
         const bids = data ? Object.values(data) : [];
         const uniqueManagers = [...new Set(bids.map(b => b.fromClub || b.fromManagerUid))].length;
@@ -1258,7 +1258,7 @@ export default function TransferMarketPage() {
     : [];
   const topTargetsLatestMatch = topTargetsMatches[0] || null;
 
-  const negsClubOptions       = extractClubs(negotiations);
+  const negsClubOptions       = [...new Set([...extractClubs(negotiations), ...(managedClubs || [])])].sort();
   const filteredNegotiations  = applySort(applyFilters(negotiations), sortBy);
 
   // Cards the admin has placed (an `order` number) come first, in that order.
@@ -1473,7 +1473,7 @@ export default function TransferMarketPage() {
               <div style={{ textAlign: "center", padding: "80px 20px", color: "rgba(255,255,255,0.3)" }}>
                 <div style={{ fontSize: "4rem", marginBottom: "16px" }}>📋</div>
                 <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "2rem", letterSpacing: "2px" }}>
-                  {negotiations.length === 0 ? "No Negotiations Yet" : "No Results Match"}
+                  {needAll && !allNegsLoaded ? "Searching…" : negotiations.length === 0 ? (allNegsLoaded ? "No Negotiations Yet" : "No Recent Negotiations") : "No Results Match"}
                 </div>
                 {negotiations.length > 0 && (
                   <div style={{ fontSize: "1rem", marginTop: "10px" }}>Try adjusting your filters.</div>
@@ -1482,6 +1482,11 @@ export default function TransferMarketPage() {
             ) : filteredNegotiations.map(offer => (
               <NegotiationCard key={offer.id} offer={offer} isOwn={offer.fromManagerUid === manager?.uid} isAdmin={isAdmin} manager={manager} managedClubs={managedClubs} windowOpen={windowOpen} onViewContract={setViewingContract} />
             ))}
+            {!allNegsLoaded && (
+              <button onClick={() => setShowOlder(true)} style={{ width: "100%", padding: "18px", background: "rgba(255,20,147,0.12)", border: "1px solid rgba(255,20,147,0.4)", borderRadius: "14px", color: "#fff", fontFamily: "inherit", fontWeight: 700, fontSize: "1.4rem", cursor: "pointer" }}>
+                {needAll ? "Loading…" : "View more"}
+              </button>
+            )}
           </div>
 
         ) : tab === "auction" ? (

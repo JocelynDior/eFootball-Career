@@ -1,8 +1,9 @@
 import { useAdmin } from "../context/AdminContext";
 import { db } from "../firebase";
-import { ref, onValue } from "firebase/database";
+import { ref } from "firebase/database";
 import { useState, useEffect } from "react";
 import { getTeamIcon } from "../utils/teamIcons";
+import { onCached } from "../utils/cache";
 
 const PINK = "#FF1493";
 
@@ -25,7 +26,7 @@ function FormCircle({ result }) {
 }
 
 const COL_W = 120;      // stat column width (numbers are 2x bigger)
-const ICON = 112;       // club icon (2x of the old 56)
+const ICON = 56;        // club icon
 const RANK_W = 80;      // rank column (2x of the old 40)
 const FORM_W = 340;     // "Last 5" column: 5 circles of 56 + gaps + padding
 
@@ -180,7 +181,7 @@ export default function LeagueTable({ league, season, teams = [], onEdit, onDele
 
   useEffect(() => {
     if (!league) return;
-    const unsub = onValue(ref(db, `career_${league}_settings/teamLinks`), snap => {
+    const unsub = onCached(ref(db, `career_${league}_settings/teamLinks`), snap => {
       setTeamLinks(snap.val() || {});
     });
     return () => unsub();
@@ -188,7 +189,7 @@ export default function LeagueTable({ league, season, teams = [], onEdit, onDele
 
   useEffect(() => {
     if (!league) return;
-    const unsub = onValue(ref(db, `career_${league}_settings/zones`), snap => {
+    const unsub = onCached(ref(db, `career_${league}_settings/zones`), snap => {
       const d = snap.val() || {};
       setZones(d.colorZones || []);
       setDashedLines(d.dashedLines || []);
