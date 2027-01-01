@@ -7,7 +7,6 @@ import ShutDownModal from "../modals/ShutDownModal";
 
 const menuItems = [
   { label: "💸 Transfer Market", path: "/transfer-market" },
-  { label: "💼 Investors", path: "/investors" },
   { label: "🛠️ Team Management", path: "/team-management" },
   { label: "⚔️ Rivals Squads", path: "/rivals-squads" },
   { label: "📅 Calendar", path: "/calendar" },
@@ -20,7 +19,7 @@ const menuItems = [
 
 export default function SideMenu({ open, onClose }) {
   const navigate = useNavigate();
-  const { isAdmin, adminUnlocked, setManagerView, loginAdmin, logoutAdmin, manager, logoutManager, investor, logoutInvestor } = useAdmin();
+  const { isAdmin, adminUnlocked, setManagerView, loginAdmin, logoutAdmin, manager, logoutManager } = useAdmin();
   const [showKeyInput, setShowKeyInput] = useState(false);
   const [keyInput, setKeyInput] = useState("");
   const [keyError, setKeyError] = useState("");
@@ -175,14 +174,7 @@ export default function SideMenu({ open, onClose }) {
           )}
 
           {/* ── Sign in / create account (when not logged in) ── */}
-          {investor && (
-            <div
-              onClick={() => { logoutInvestor(); onClose(); }}
-              style={{ padding: "32px 36px", marginBottom: "28px", border: "1px solid rgba(255,20,147,0.3)", borderRadius: "20px", cursor: "pointer", color: "#fff", fontWeight: 700, fontSize: "2.2rem" }}
-            >💼 {investor.username} · Sign out</div>
-          )}
-
-          {!manager && !investor && !isAdmin && (
+          {!manager && !isAdmin && (
             <div
               onClick={() => handleNav("/create-account")}
               style={{

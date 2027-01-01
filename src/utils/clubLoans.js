@@ -65,7 +65,7 @@ export async function processClubLoanInstallments(team) {
     today.setHours(0, 0, 0, 0);
 
     for (const [id, loan] of Object.entries(all)) {
-      if (loan.status !== "active") continue;
+      if (loan.status !== "active" || loan.lenderInvestorId) continue;
       if (loan.borrowerClub !== team && loan.lenderClub !== team) continue;
 
       const { n, repay, per } = getLoanStats(loan);
@@ -101,9 +101,7 @@ export async function processClubLoanInstallments(team) {
           source: `Loan repayment ${k}/${n} · ${loan.lenderClub}`,
           receivedBy: loan.lenderClub,
         };
-        const lenderPath = loan.lenderInvestorId
-          ? `career_investors/${loan.lenderInvestorId}/transactions/loan_${id}_${k}_l`
-          : `career_team_management/${loan.lenderClub}/finance/transactions/loan_${id}_${k}_l`;
+        const lenderPath = `career_team_management/${loan.lenderClub}/finance/transactions/loan_${id}_${k}_l`;
         updates[lenderPath] = {
           ...common,
           type: "income",
@@ -129,7 +127,7 @@ export async function processClubLoanInstallments(team) {
 // What a club still owes: unpaid loans plus any negative balance.
 export function clubDebt(loans, team, balance) {
   const unpaid = Object.values(loans || {})
-    .filter((l) => l.status === "active" && l.borrowerClub === team)
+    .filter((l) => l.status === "active" && !l.lenderInvestorId && l.borrowerClub === team)
     .reduce((sum, l) => { const x = getLoanStats(l); return sum + Math.max(0, x.repay - x.repaid); }, 0);
   return round2(unpaid + Math.max(0, -(Number(balance) || 0)));
 }

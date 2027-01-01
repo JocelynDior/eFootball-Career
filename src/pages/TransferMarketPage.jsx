@@ -16,8 +16,6 @@ import { ReleaseClauseSearch, ReleaseClauseCards } from "../components/ReleaseCl
 import BuyBackCards from "../components/BuyBackCards";
 import { planMoves, planLoan, endLoan } from "../utils/playerMoves";
 import { freeSlot, getWageBudgetInfo } from "../utils/squadContracts";
-import InvestorTeams from "../components/InvestorTeams";
-import { useBuyer } from "../hooks/useBuyer";
 import { getClubColors } from "../utils/groq";
 import { getTeamBalance } from "../utils/squadContracts";
 import { checkTransferFits } from "../utils/budgets";
@@ -648,7 +646,6 @@ async function reverseAndDeleteOffer(offer) {
       }
     }
 
-    if (offer.investorId) await remove(ref(db, `career_investors/${offer.investorId}/transactions/neg_${offer.id}`));
 
     // Reverse the player move(s), sending each player back to where they came from.
     if (offer.type === "swap") {
@@ -669,12 +666,9 @@ async function reverseAndDeleteOffer(offer) {
   await remove(ref(db, `${PATHS.transfers}/negotiations/${offer.id}`));
 }
 
-function NegotiationCard({ offer, isOwn, isAdmin, manager, managedClubs, windowOpen, onViewContract }) {
-  // Who may answer: the selling club's manager, or its investor owner when it has no manager.
-  const seller = offer.toClub || offer.playerClub;
-  const sellsHere = manager?.role === "investor"
-    ? !!managedClubs && manager.clubs.includes(seller) && !managedClubs.has(seller)
-    : !!manager && (offer.toClub === manager.team || offer.playerClub === manager.team);
+function NegotiationCard({ offer, isOwn, isAdmin, manager, windowOpen, onViewContract }) {
+  // Who may answer: the selling club's manager.
+  const sellsHere = !!manager && (offer.toClub === manager.team || offer.playerClub === manager.team);
   const statusColors = { pending: "#ffaa44", accepted: "#00ff88", rejected: "#ff6b6b", cancelled: "#aaaaaa" };
   const statusColor = statusColors[offer.status] || "#ffaa44";
   const [processing, setProcessing] = useState(false);
@@ -1048,16 +1042,12 @@ function FilterSortBar({ filterName, setFilterName, filterClub, setFilterClub, f
 
 // ── Main page ────────────────────────────────────────────────────────────────
 export default function TransferMarketPage() {
-  const { isAdmin, investor, teamIconsCache } = useAdmin();
-  const manager = useBuyer();
-  // An investor needs a team selected before he can send anything.
+  const { isAdmin, manager, teamIconsCache } = useAdmin();
   function openClause() {
-    if (investor && !manager?.team) { alert("Add a football club to an investor's assets first."); return; }
     setShowClause(true);
   }
 
   function openBuySell(mode) {
-    if (investor && !manager?.team) { alert("Add a football club to an investor's assets first."); return; }
     setBuySellMode(mode);
     setShowBuySellModal(true);
   }
@@ -1360,7 +1350,6 @@ export default function TransferMarketPage() {
       <div style={{ padding: "24px 20px calc(240px + env(safe-area-inset-bottom, 0px))" }}>
         {/* ── Buy / Loan / Swap / Free Agent buttons — managers only.
             Buy / Loan / Swap need an open window; Free Agent is always available (admin approves). ── */}
-        {investor && !isAdmin && <InvestorTeams buyer={manager} />}
         {!isAdmin && (
           <div style={{ display: "flex", flexDirection: "column", gap: "12px", marginBottom: "20px" }}>
             {windowOpen && (
@@ -1480,7 +1469,7 @@ export default function TransferMarketPage() {
                 )}
               </div>
             ) : filteredNegotiations.map(offer => (
-              <NegotiationCard key={offer.id} offer={offer} isOwn={offer.fromManagerUid === manager?.uid} isAdmin={isAdmin} manager={manager} managedClubs={managedClubs} windowOpen={windowOpen} onViewContract={setViewingContract} />
+              <NegotiationCard key={offer.id} offer={offer} isOwn={offer.fromManagerUid === manager?.uid} isAdmin={isAdmin} manager={manager} windowOpen={windowOpen} onViewContract={setViewingContract} />
             ))}
             {!allNegsLoaded && (
               <button onClick={() => setShowOlder(true)} style={{ width: "100%", padding: "18px", background: "rgba(255,20,147,0.12)", border: "1px solid rgba(255,20,147,0.4)", borderRadius: "14px", color: "#fff", fontFamily: "inherit", fontWeight: 700, fontSize: "1.4rem", cursor: "pointer" }}>

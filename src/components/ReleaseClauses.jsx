@@ -4,7 +4,7 @@ import { ref, onValue } from "firebase/database";
 import { isRegistered } from "../utils/squadContracts";
 import { CLAUSES_PATH, triggerClause, raiseBid, settleReleaseClauses } from "../utils/releaseClause";
 import { minimumBid } from "../utils/releaseRules";
-import { card, input, button } from "./investorUi";
+import { card, input, button } from "./marketUi";
 
 const money = n => `€${Number(n).toLocaleString("en-US")}`;
 

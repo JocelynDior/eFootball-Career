@@ -468,7 +468,7 @@ const READ_TOOLS = {
     run: async ({ team, status }) => {
       const snap = await get(ref(db, PATHS.clubLoans));
       const val = snap.val() || {};
-      let loans = Object.entries(val).map(([id, l]) => ({ id, ...l }));
+      let loans = Object.entries(val).map(([id, l]) => ({ id, ...l })).filter(l => !l.lenderInvestorId);
       if (team) {
         const teams = await getAllManagedTeamNames();
         const resolved = resolveTeamName(team, teams) || team;

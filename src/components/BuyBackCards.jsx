@@ -3,7 +3,7 @@ import { db } from "../firebase";
 import { ref, onValue } from "firebase/database";
 import { isExpired } from "../utils/squadContracts";
 import { exerciseBuyBack, endLoan } from "../utils/playerMoves";
-import { card, input, button } from "./investorUi";
+import { card, input, button } from "./marketUi";
 
 const money = n => `€${Number(n).toLocaleString("en-US")}`;
 
@@ -45,7 +45,7 @@ function ClauseCard({ item }) {
 export default function BuyBackCards({ buyer }) {
   const [clubs, setClubs] = useState({});
   useEffect(() => onValue(ref(db, "career_team_management"), s => setClubs(s.val() || {})), []);
-  const mine = buyer?.role === "investor" ? buyer.clubs : buyer?.team ? [buyer.team] : [];
+  const mine = buyer?.team ? [buyer.team] : [];
 
   const items = Object.entries(clubs).flatMap(([holder, data]) =>
     Object.entries(data.squad || {}).flatMap(([id, p]) => {

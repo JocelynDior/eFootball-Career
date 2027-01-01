@@ -190,48 +190,6 @@ function ManagerLogin({ onSwitch }) {
   );
 }
 
-function InvestorAccount() {
-  const { registerInvestor, loginInvestor } = useAdmin();
-  const [signIn, setSignIn] = useState(false);
-  const [form, setForm] = useState({ key: "", email: "", password: "" });
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const navigate = useNavigate();
-
-  async function handleSubmit() {
-    setError("");
-    const email = form.email.trim();
-    if (!form.key.trim() || !email || !form.password) return setError("Please fill in all fields.");
-    if (!/^\S+@\S+\.\S+$/.test(email)) return setError("Enter a valid email address.");
-    if (!signIn && form.password.length < 6) return setError("Password must be at least 6 characters.");
-    setLoading(true);
-    const res = await (signIn ? loginInvestor : registerInvestor)({ key: form.key, email, password: form.password });
-    setLoading(false);
-    if (res.success) navigate("/investors");
-    else setError(res.error);
-  }
-
-  return (
-    <div style={{ animation: "fadeSlideIn 0.35s ease", display: "flex", flexDirection: "column", gap: "36px" }}>
-      <h1 style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "6rem", letterSpacing: "3px", color: "#FF1493", margin: 0, textAlign: "center" }}>
-        {signIn ? "Investor Sign In" : "Create Investor Account"}
-      </h1>
-      {[["key", "Investor Key", "password"], ["email", "Email", "email"], ["password", "Password", "password"]].map(([field, label, type]) => (
-        <div key={field}><label style={labelStyle}>{label}</label>
-          <input type={type} value={form[field]} onChange={e => setForm(f => ({ ...f, [field]: e.target.value }))} style={inputStyle} />
-        </div>
-      ))}
-      {error && <div role="alert" style={{ background: "rgba(255,80,80,0.12)", border: "1px solid rgba(255,80,80,0.35)", borderRadius: "28px", padding: "28px", color: "#ff6b6b", fontSize: "2rem", textAlign: "center" }}>{error}</div>}
-      <button onClick={handleSubmit} disabled={loading} style={{ ...primaryBtn, opacity: loading ? 0.7 : 1 }}>
-        {loading ? "Please wait…" : signIn ? "Sign In" : "Create Investor Account"}
-      </button>
-      <button onClick={() => { setSignIn(s => !s); setError(""); }} style={ghostBtn}>
-        {signIn ? "No account yet? Register" : "Already an investor? Sign In"}
-      </button>
-    </div>
-  );
-}
-
 function AdminLogin({ onSwitch }) {
   const { loginAdmin } = useAdmin();
   const [form, setForm] = useState({ key: "", email: "", username: "" });
@@ -305,7 +263,7 @@ export default function CreateAccountPage() {
       <Navbar />
       <div style={{ width: "100%", padding: "80px 48px 160px", boxSizing: "border-box", maxWidth: "1400px", margin: "0 auto" }}>
         <TabBar
-          tabs={[{ id: "register", label: "Register" }, { id: "login", label: "Sign In" }, { id: "investor", label: "Investor" }, { id: "admin", label: "Admin" }]}
+          tabs={[{ id: "register", label: "Register" }, { id: "login", label: "Sign In" }, { id: "admin", label: "Admin" }]}
           activeTab={view}
           onTabChange={setView}
         />
@@ -314,7 +272,6 @@ export default function CreateAccountPage() {
         <div style={{ background: "rgba(255,255,255,0.03)", backdropFilter: "blur(24px)", border: "1px solid rgba(255,20,147,0.2)", borderRadius: "56px", padding: "96px 80px", boxShadow: "0 8px 48px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.05)" }}>
           {view === "register" && <ManagerRegister onSwitch={setView} />}
           {view === "login" && <ManagerLogin onSwitch={setView} />}
-          {view === "investor" && <InvestorAccount />}
           {view === "admin" && <AdminLogin onSwitch={setView} />}
         </div>
       </div>

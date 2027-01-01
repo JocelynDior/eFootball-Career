@@ -914,6 +914,7 @@ function ClubLoansSection({ team, isAdmin }) {
       const data = snap.val() || {};
       const list = Object.entries(data)
         .map(([id, l]) => ({ id, ...l }))
+        .filter(l => !l.lenderInvestorId)
         .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
       setAllLoans(list);
       setLoansLoaded(true);

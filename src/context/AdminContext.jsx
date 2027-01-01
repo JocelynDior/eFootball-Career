@@ -1,6 +1,5 @@
 import { createContext, useContext, useState, useEffect, useMemo } from "react";
 import { verifyAdminKey } from "../utils/adminKey";
-import { verifyInvestorKey } from "../utils/investorKey";
 import { db, PATHS } from "../firebase";
 import { ref, onValue, get, set, update } from "firebase/database";
 import { LOCAL_TEAM_ICONS } from "../utils/teamIcons";
@@ -22,13 +21,6 @@ export function AdminProvider({ children }) {
   const isAdmin = adminUnlocked && !managerViewOn;
   const [manager, setManager] = useState(null);
   const [managerLoading, setManagerLoading] = useState(true);
-  const [investor, setInvestor] = useState(null);
-  const [investorUid, setInvestorUid] = useState(() => {
-    try { return localStorage.getItem("careerInvestorSession"); } catch { return null; }
-  });
-  const [investorKeyOn, setInvestorKeyOn] = useState(() => {
-    try { return localStorage.getItem("careerInvestorKey") === "true"; } catch { return false; }
-  });
   const [remoteTeamIcons, setRemoteTeamIcons] = useState({});
 
   useEffect(() => {
@@ -87,23 +79,6 @@ export function AdminProvider({ children }) {
     return () => unsub();
   }, []);
 
-  useEffect(() => {
-    if (!investorUid) { setInvestor(null); return; }
-    const unsub = onValue(ref(db, `${PATHS.accounts}/${investorUid}`), snap => {
-      const data = snap.val();
-      if (data?.role === "investor") setInvestor({ uid: investorUid, ...data });
-      else { localStorage.removeItem("careerInvestorSession"); setInvestorUid(null); }
-    });
-    return () => unsub();
-  }, [investorUid]);
-
-  function startInvestorSession(uid, data) {
-    logoutManager();
-    localStorage.setItem("careerInvestorSession", uid);
-    setInvestor({ uid, ...data });
-    setInvestorUid(uid);
-  }
-
   // Never leave the button on "Please wait": give up after 15 seconds and say why.
   function withTimeout(promise) {
     return Promise.race([
@@ -112,57 +87,7 @@ export function AdminProvider({ children }) {
     ]);
   }
 
-  async function findInvestor(email) {
-    const snap = await withTimeout(get(ref(db, PATHS.accounts)));
-    return Object.entries(snap.val() || {}).find(
-      ([, a]) => a.role === "investor" && a.email?.toLowerCase() === email.toLowerCase()
-    );
-  }
-
   const failure = e => ({ success: false, error: /permission/i.test(e.message) ? "The database refused the request (permission denied)." : e.message });
-
-  async function registerInvestor({ key, email, password }) {
-    if (!verifyInvestorKey(key)) return { success: false, error: "Invalid investor key." };
-    try {
-      if (await findInvestor(email)) return { success: false, error: "That email already has an investor account. Use Sign In instead." };
-      const uid = "inv_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
-      const data = { username: email.split("@")[0], email, password, role: "investor", createdAt: Date.now() };
-      await withTimeout(set(ref(db, `${PATHS.accounts}/${uid}`), data));
-      startInvestorSession(uid, data);
-      return { success: true };
-    } catch (e) { return failure(e); }
-  }
-
-  async function loginInvestor({ key, email, password }) {
-    if (!verifyInvestorKey(key)) return { success: false, error: "Invalid investor key." };
-    try {
-      const entry = await findInvestor(email);
-      if (!entry) return { success: false, error: "No investor account uses that email. Register first." };
-      if (entry[1].password !== password) return { success: false, error: "Wrong password." };
-      startInvestorSession(entry[0], entry[1]);
-      return { success: true };
-    } catch (e) { return failure(e); }
-  }
-
-  function logoutInvestor() {
-    localStorage.removeItem("careerInvestorSession");
-    localStorage.removeItem("careerInvestorKey");
-    setInvestorUid(null);
-    setInvestor(null);
-    setInvestorKeyOn(false);
-  }
-
-  function unlockInvestorMode(key) {
-    if (!verifyInvestorKey(key)) return false;
-    localStorage.setItem("careerInvestorKey", "true");
-    setInvestorKeyOn(true);
-    return true;
-  }
-
-  function lockInvestorMode() {
-    localStorage.removeItem("careerInvestorKey");
-    setInvestorKeyOn(false);
-  }
 
   function loginAdmin(key) {
     if (verifyAdminKey(key)) {
@@ -202,7 +127,6 @@ export function AdminProvider({ children }) {
         const uid = "mgr_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
         const accountData = { username, email, password, role: "manager", team: null, profilePhoto: null, rank: null, createdAt: Date.now() };
         set(ref(db, `${PATHS.accounts}/${uid}`), accountData).then(() => {
-          logoutInvestor();
           setManager({ uid, ...accountData });
           localStorage.setItem("careerManagerSession", JSON.stringify({ uid }));
           resolve({ success: true });
@@ -220,7 +144,6 @@ export function AdminProvider({ children }) {
         );
         if (!entry) return resolve({ success: false, error: "Invalid email or password." });
         const [uid, accountData] = entry;
-        logoutInvestor();
         setManager({ uid, ...accountData });
         localStorage.setItem("careerManagerSession", JSON.stringify({ uid }));
         resolve({ success: true });
@@ -258,9 +181,6 @@ export function AdminProvider({ children }) {
       manager, managerLoading,
       registerManager, loginManager, logoutManager,
       updateManagerField,
-      investor, registerInvestor, loginInvestor, logoutInvestor,
-      investorMode: !!investor || investorKeyOn || isAdmin,
-      investorKeyOn, unlockInvestorMode, lockInvestorMode,
     }}>
       {children}
     </AdminContext.Provider>
