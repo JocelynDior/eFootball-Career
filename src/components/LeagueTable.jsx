@@ -1,358 +1,80 @@
-import { useAdmin } from "../context/AdminContext";
-import { db } from "../firebase";
-import { ref } from "firebase/database";
 import { useState, useEffect } from "react";
+import { ref } from "firebase/database";
+import { db } from "../firebase";
 import { getTeamIcon } from "../utils/teamIcons";
 import { onCached } from "../utils/cache";
 
-const PINK = "#FF1493";
+const HEADS = ["P", "W", "D", "L", "GS", "GC", "GD", "Pts"];
+// Career mode shrinks a wide canvas to fit the phone, so sizes are scaled by the
+// same amount to look the same on screen as the eChampions table.
+const screenW = window.screen.width;
+const k = screenW < 900 ? Math.min(1200, Math.max(780, screenW * 2)) / screenW : 1;
+const px = n => Math.round(n * k * 10) / 10;
 
-function FormCircle({ result }) {
-  if (result === "W") return (
-    <div style={{ width: 56, height: 56, borderRadius: "50%", background: "#22c55e", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-      <span style={{ fontSize: "1.5rem", fontWeight: 900, color: "#fff" }}>W</span>
-    </div>
-  );
-  if (result === "L") return (
-    <div style={{ width: 56, height: 56, borderRadius: "50%", background: "#ef4444", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-      <span style={{ fontSize: "1.5rem", fontWeight: 900, color: "#fff" }}>L</span>
-    </div>
-  );
-  return (
-    <div style={{ width: 56, height: 56, borderRadius: "50%", background: "#6b7280", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-      <span style={{ fontSize: "1.8rem", fontWeight: 900, color: "#fff" }}>—</span>
-    </div>
-  );
-}
+const LINE = "rgba(255,20,147,0.28)";
+const cols = `${px(16)}px minmax(0,1fr) repeat(8, ${px(19)}px)`;
+const row = { display: "grid", gridTemplateColumns: cols, alignItems: "center", columnGap: px(1), padding: `${px(5)}px ${px(1)}px`, borderBottom: `${px(1)}px solid ${LINE}`, textAlign: "center", fontSize: px(10.5), color: "#fff" };
+const small = { fontSize: px(13), background: "none", border: "none", cursor: "pointer" };
 
-const COL_W = 120;      // stat column width (numbers are 2x bigger)
-const ICON = 56;        // club icon
-const RANK_W = 80;      // rank column (2x of the old 40)
-const FORM_W = 340;     // "Last 5" column: 5 circles of 56 + gaps + padding
+const stats = t => {
+  const gs = t.gs ?? t.goalsFor ?? 0, gc = t.gc ?? t.goalsAgainst ?? 0;
+  return [t.p ?? t.played ?? 0, t.w ?? t.won ?? 0, t.d ?? t.drawn ?? 0, t.l ?? t.lost ?? 0, gs, gc, t.gd ?? gs - gc, t.pts ?? t.points ?? 0];
+};
 
-function StatCell({ val, color, size = "4rem", bold = false }) {
-  return (
-    <div style={{
-      width: COL_W, minWidth: COL_W, maxWidth: COL_W,
-      textAlign: "center",
-      fontVariantNumeric: "tabular-nums",
-      fontSize: size,
-      fontWeight: bold ? 800 : 400,
-      color,
-      display: "flex", alignItems: "center", justifyContent: "center",
-      borderRight: "1px solid rgba(255,255,255,0.08)",
-      alignSelf: "stretch",
-      fontFamily: "'Bebas Neue', sans-serif",
-    }}>
-      {val}
-    </div>
-  );
-}
-
-// Fixed-width left column — wide enough for long names, never clips
-const LEFT_W = 460;
-
-function TeamRow({ team, rank, onEdit, onDelete, iconUrl, form, zoneColor }) {
-  const p   = team.p   ?? team.played ?? 0;
-  const w   = team.w   ?? team.won    ?? 0;
-  const d   = team.d   ?? team.drawn  ?? 0;
-  const l   = team.l   ?? team.lost   ?? 0;
-  const gs  = team.gs  ?? team.goalsFor     ?? 0;
-  const gc  = team.gc  ?? team.goalsAgainst ?? 0;
-  const gd  = team.gd !== undefined ? team.gd : (gs - gc);
-  const pts = team.pts ?? team.points ?? 0;
-  const gdStr = gd > 0 ? `+${gd}` : String(gd);
-  const gdColor = gd > 0 ? "#22c55e" : gd < 0 ? "#ff6b6b" : "rgba(255,255,255,0.4)";
-
-  const rowBg = rank % 2 === 0 ? "rgba(255,255,255,0.02)" : "transparent";
-
-  return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "stretch",
-        borderLeft: `6px solid ${zoneColor || "transparent"}`,
-        background: rowBg,
-        transition: "background 0.15s",
-        minHeight: 140,
-        borderBottom: "1px solid rgba(255,255,255,0.07)",
-      }}
-      onMouseOver={e => e.currentTarget.style.background = "rgba(255,20,147,0.06)"}
-      onMouseOut={e => e.currentTarget.style.background = rowBg}
-    >
-      {/* ── STICKY LEFT: Rank + Icon + Full Name ── */}
-      <div style={{
-        display: "flex", alignItems: "center", gap: 12,
-        paddingLeft: 10, paddingRight: 0,
-        width: LEFT_W, minWidth: LEFT_W,
-        position: "sticky", left: 0, zIndex: 2,
-        background: rank % 2 === 0 ? "rgb(14,4,28)" : "rgb(10,2,22)",
-        flexShrink: 0,
-        boxSizing: "border-box",
-      }}>
-        {/* Rank */}
-        <span style={{
-          color: zoneColor || "rgba(255,255,255,0.35)",
-          fontFamily: "'Bebas Neue', sans-serif",
-          fontSize: "4.8rem",
-          width: RANK_W, textAlign: "center", flexShrink: 0,
-        }}>
-          {rank}
-        </span>
-
-        {/* Icon */}
-        <div style={{ width: ICON, height: ICON, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
-          {iconUrl
-            ? <img src={iconUrl} alt={team.name} style={{ width: ICON, height: ICON, objectFit: "contain" }}
-                onError={e => { e.target.style.display = "none"; }} />
-            : (
-              <div style={{ width: ICON, height: ICON, borderRadius: "50%", background: "rgba(255,255,255,0.08)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                <span style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "2rem", color: "#fff" }}>
-                  {(team.name || "?").split(" ").map(w => w[0]).join("").slice(0, 3).toUpperCase()}
-                </span>
-              </div>
-            )
-          }
-        </div>
-
-        {/* Full name */}
-        <span style={{
-          color: "#fff",
-          fontWeight: 400,
-          fontSize: "1.75rem",
-          whiteSpace: "nowrap",
-          fontFamily: "'Bebas Neue', sans-serif",
-          letterSpacing: 1,
-          flex: 1,
-          paddingRight: 12,
-        }}>
-          {team.name || "—"}
-        </span>
-      </div>
-
-      {/* ── FULL-HEIGHT SOLID DIVIDER ── */}
-      <div style={{
-        width: 3,
-        minWidth: 3,
-        background: "rgba(255,255,255,0.28)",
-        flexShrink: 0,
-        alignSelf: "stretch",
-      }} />
-
-      {/* ── SCROLLABLE STATS ── */}
-      <StatCell val={p}      color="rgba(255,255,255,0.7)" />
-      <StatCell val={w}      color="rgba(255,255,255,0.7)" />
-      <StatCell val={d}      color="rgba(255,255,255,0.7)" />
-      <StatCell val={l}      color="rgba(255,255,255,0.7)" />
-      <StatCell val={gs}     color="rgba(255,255,255,0.7)" />
-      <StatCell val={gc}     color="rgba(255,255,255,0.7)" />
-      <StatCell val={gdStr}  color={gdColor} />
-      <StatCell val={pts}    color={PINK} size="5.2rem" bold />
-
-      {/* Last 5 */}
-      <div style={{
-        minWidth: FORM_W, width: FORM_W,
-        display: "flex", alignItems: "center", justifyContent: "center",
-        gap: 10, paddingLeft: 10, paddingRight: 10,
-        borderRight: "1px solid rgba(255,255,255,0.08)",
-        alignSelf: "stretch",
-      }}>
-        {form && form.length > 0
-          ? form.slice(-5).map((r, i) => <FormCircle key={i} result={r} />)
-          : <span style={{ color: "rgba(255,255,255,0.2)", fontSize: "2rem" }}>—</span>
-        }
-      </div>
-
-      {/* Admin controls */}
-      {(onEdit || onDelete) && (
-        <div style={{ display: "flex", gap: 8, alignItems: "center", paddingLeft: 12, paddingRight: 12 }}>
-          {onEdit && <button onClick={() => onEdit(team)} style={{ background: "rgba(255,20,147,0.15)", border: "1px solid rgba(255,20,147,0.3)", borderRadius: 8, color: PINK, fontSize: "1.1rem", padding: "6px 12px", cursor: "pointer" }}>✏️</button>}
-          {onDelete && <button onClick={() => onDelete(team.key)} style={{ background: "rgba(255,80,80,0.1)", border: "1px solid rgba(255,80,80,0.25)", borderRadius: 8, color: "#ff6b6b", fontSize: "1.1rem", padding: "6px 12px", cursor: "pointer" }}>🗑️</button>}
-        </div>
-      )}
-    </div>
-  );
-}
-
-export default function LeagueTable({ league, season, teams = [], onEdit, onDelete, results = [] }) {
-  const [teamLinks, setTeamLinks] = useState({});
-  const [zones, setZones]         = useState([]);
-  const [dashedLines, setDashedLines] = useState([]);
+export default function LeagueTable({ league, teams = [], onEdit, onDelete }) {
+  const [links, setLinks] = useState({});
+  const [zones, setZones] = useState([]);
+  const [lines, setLines] = useState([]);
 
   useEffect(() => {
-    if (!league) return;
-    const unsub = onCached(ref(db, `career_${league}_settings/teamLinks`), snap => {
-      setTeamLinks(snap.val() || {});
+    const a = onCached(ref(db, `career_${league}_settings/teamLinks`), s => setLinks(s.val() || {}));
+    const b = onCached(ref(db, `career_${league}_settings/zones`), s => {
+      setZones(s.val()?.colorZones || []);
+      setLines(s.val()?.dashedLines || []);
     });
-    return () => unsub();
+    return () => { a(); b(); };
   }, [league]);
-
-  useEffect(() => {
-    if (!league) return;
-    const unsub = onCached(ref(db, `career_${league}_settings/zones`), snap => {
-      const d = snap.val() || {};
-      setZones(d.colorZones || []);
-      setDashedLines(d.dashedLines || []);
-    });
-    return () => unsub();
-  }, [league]);
-
-  function getIcon(teamName) {
-    if (!teamName) return null;
-    // Try direct local lookup first
-    const direct = getTeamIcon(teamName);
-    if (direct) return direct;
-    // Try via teamLinks (e.g. table name differs from fixture name)
-    const linked = teamLinks[teamName];
-    if (linked) return getTeamIcon(linked);
-    return null;
-  }
-
-  function getZoneColor(rank) {
-    for (const z of zones) {
-      if (rank >= z.from && rank <= z.to) return z.color;
-    }
-    return null;
-  }
-
-  function isDashedAfter(rank) {
-    return dashedLines.some(d => d.afterPosition === rank);
-  }
-
-  function getForm(teamName) {
-    if (!results || results.length === 0) return [];
-    return results
-      .filter(r => (r.homeTeam === teamName || r.awayTeam === teamName) && r.forfeitType !== "no_contest")
-      .sort((a, b) => (a.submittedAt || 0) - (b.submittedAt || 0))
-      .slice(-5)
-      .map(r => {
-        const isHome = r.homeTeam === teamName;
-        const my = isHome ? (r.homeScore ?? 0) : (r.awayScore ?? 0);
-        const their = isHome ? (r.awayScore ?? 0) : (r.homeScore ?? 0);
-        if (my > their) return "W";
-        if (my < their) return "L";
-        return "D";
-      });
-  }
 
   const sorted = [...teams].sort((a, b) => {
-    const ptsA = a.pts ?? a.points ?? 0;
-    const ptsB = b.pts ?? b.points ?? 0;
-    if (ptsB !== ptsA) return ptsB - ptsA;
-    const gdA = a.gd !== undefined ? a.gd : ((a.gs ?? 0) - (a.gc ?? 0));
-    const gdB = b.gd !== undefined ? b.gd : ((b.gs ?? 0) - (b.gc ?? 0));
-    if (gdB !== gdA) return gdB - gdA;
-    return (b.gs ?? 0) - (a.gs ?? 0);
+    const x = stats(a), y = stats(b);
+    return y[7] - x[7] || y[6] - x[6] || y[4] - x[4];
   });
 
-  if (sorted.length === 0) {
-    return (
-      <div style={{ textAlign: "center", padding: "60px 20px", color: "rgba(255,255,255,0.25)" }}>
-        <div style={{ fontSize: "3rem", marginBottom: 12 }}>🏟️</div>
-        <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.6rem", letterSpacing: 3 }}>No Teams Yet</div>
-        {onEdit && <p style={{ marginTop: 8, fontSize: "0.9rem", color: "rgba(255,255,255,0.2)" }}>Add teams via the admin controls above</p>}
-      </div>
-    );
-  }
-
-  const STAT_HEADERS = ["P", "W", "D", "L", "GS", "GC", "GD", "PTS"];
+  if (!sorted.length) return <p style={{ textAlign: "center", color: "#fff", fontSize: px(13) }}>No teams yet</p>;
 
   return (
-    <div style={{ background: "rgba(255,255,255,0.03)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)", border: "1px solid rgba(255,20,147,0.15)", borderRadius: 20, overflow: "hidden" }}>
-      <div style={{ overflowX: "auto", WebkitOverflowScrolling: "touch" }}>
-        <div style={{ minWidth: LEFT_W + 3 + COL_W * 8 + FORM_W }}>
-
-          {/* ── HEADER ── */}
-          <div style={{ display: "flex", alignItems: "stretch", background: "rgba(255,20,147,0.08)", borderBottom: "2px solid rgba(255,255,255,0.18)" }}>
-            <div style={{
-              display: "flex", alignItems: "center", gap: 12,
-              paddingLeft: 10, paddingRight: 0,
-              width: LEFT_W, minWidth: LEFT_W,
-              position: "sticky", left: 0, zIndex: 3,
-              background: "rgb(10,2,22)",
-              flexShrink: 0,
-              boxSizing: "border-box",
-            }}>
-              <span style={{ color: "rgba(255,20,147,0.7)", fontSize: "1.2rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: 1, width: RANK_W, textAlign: "center" }}>#</span>
-              <span style={{ width: ICON }} />
-              <span style={{ color: "rgba(255,20,147,0.7)", fontSize: "1.2rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: 1 }}>Club</span>
+    <div>
+      <div style={{ ...row, fontWeight: 700 }}>
+        <span>#</span><span style={{ textAlign: "left" }}>Club</span>
+        {HEADS.map(h => <span key={h}>{h}</span>)}
+      </div>
+      {sorted.map((team, i) => {
+        const rank = i + 1;
+        const zone = zones.find(z => rank >= z.from && rank <= z.to);
+        const icon = getTeamIcon(team.name) || (links[team.name] && getTeamIcon(links[team.name]));
+        return (
+          <div key={team.key || i}>
+            <div style={{ ...row, boxShadow: zone ? `inset ${px(3)}px 0 ${zone.color}` : "none" }}>
+              <span>{rank}</span>
+              <span style={{ display: "flex", alignItems: "center", gap: px(4), textAlign: "left", minWidth: 0 }}>
+                {icon && <img src={icon} alt="" style={{ width: px(44), height: px(44), objectFit: "contain", flex: "none" }} />}
+                <span style={{ minWidth: 0 }}>
+                  <span style={{ display: "block", fontWeight: 700, overflowWrap: "anywhere" }}>{team.name}</span>
+                </span>
+              </span>
+              {stats(team).map((v, n) => <span key={n} style={{ fontWeight: n === 7 ? 800 : 400 }}>{v}</span>)}
             </div>
-
-            <div style={{ width: 3, minWidth: 3, background: "rgba(255,255,255,0.28)", flexShrink: 0, alignSelf: "stretch" }} />
-
-            {STAT_HEADERS.map(h => (
-              <div key={h} style={{
-                width: COL_W, minWidth: COL_W,
-                textAlign: "center", color: "rgba(255,20,147,0.7)",
-                fontSize: "1.2rem", fontWeight: 700,
-                textTransform: "uppercase", letterSpacing: 1,
-                padding: "12px 0",
-                display: "flex", alignItems: "center", justifyContent: "center",
-                borderRight: "1px solid rgba(255,255,255,0.08)",
-              }}>
-                {h}
+            {(onEdit || onDelete) && (
+              <div style={{ display: "flex", gap: px(8), justifyContent: "flex-end", padding: px(4) }}>
+                {onEdit && <button style={small} onClick={() => onEdit(team)} aria-label={`Edit ${team.name}`}>✏️</button>}
+                {onDelete && <button style={small} onClick={() => onDelete(team.key)} aria-label={`Delete ${team.name}`}>🗑️</button>}
               </div>
-            ))}
-
-            <div style={{
-              minWidth: FORM_W, width: FORM_W,
-              textAlign: "center", color: "rgba(255,20,147,0.7)",
-              fontSize: "1.2rem", fontWeight: 700,
-              textTransform: "uppercase", letterSpacing: 1,
-              padding: "12px 0",
-              display: "flex", alignItems: "center", justifyContent: "center",
-              borderRight: "1px solid rgba(255,255,255,0.08)",
-            }}>
-              Last 5
-            </div>
+            )}
+            {lines.some(d => d.afterPosition === rank) && <div style={{ borderTop: `${px(2)}px dashed ${LINE}` }} />}
           </div>
-
-          {/* ── ROWS ── */}
-          <div>
-            {sorted.map((team, i) => {
-              const rank = i + 1;
-              return (
-                <div key={team.key || i}>
-                  <TeamRow
-                    team={team}
-                    rank={rank}
-                    onEdit={onEdit}
-                    onDelete={onDelete}
-                    iconUrl={getIcon(team.name)}
-                    form={getForm(team.name)}
-                    zoneColor={getZoneColor(rank)}
-                  />
-                  {isDashedAfter(rank) && (
-                    <div style={{ borderTop: "2px dashed rgba(255,255,255,0.25)", margin: "0 8px", position: "relative" }}>
-                      {dashedLines.filter(d => d.afterPosition === rank).map((d, di) => (
-                        <span key={di} style={{ position: "absolute", top: -10, left: 16, background: "rgba(10,0,20,0.9)", color: "rgba(255,255,255,0.4)", fontSize: "0.7rem", padding: "2px 8px", borderRadius: 10, letterSpacing: 1 }}>{d.label}</span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      {/* ── LEGEND ── */}
-      <div style={{ padding: "10px 16px", borderTop: "1px solid rgba(255,255,255,0.05)", display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center" }}>
-        {zones.map((z, i) => (
-          <div key={i} style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <div style={{ width: 10, height: 10, borderRadius: 2, background: z.color }} />
-            <span style={{ color: "rgba(255,255,255,0.35)", fontSize: "0.75rem" }}>Pos {z.from}–{z.to}: {z.label}</span>
-          </div>
-        ))}
-        {[["W", "#22c55e", "Win"], ["D", "#6b7280", "Draw"], ["L", "#ef4444", "Loss"]].map(([l, c, t]) => (
-          <div key={l} style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <div style={{ width: 16, height: 16, borderRadius: "50%", background: c, display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <span style={{ fontSize: "0.5rem", color: "#fff", fontWeight: 900 }}>{l === "D" ? "—" : l}</span>
-            </div>
-            <span style={{ color: "rgba(255,255,255,0.35)", fontSize: "0.75rem" }}>{t}</span>
-          </div>
-        ))}
-      </div>
+        );
+      })}
+      {zones.map((z, i) => <small key={i} style={{ display: "block", borderLeft: `${px(3)}px solid ${z.color}`, paddingLeft: px(6), marginTop: px(4), fontSize: px(11), color: "#fff" }}>{z.from}–{z.to}: {z.label}</small>)}
     </div>
   );
 }
