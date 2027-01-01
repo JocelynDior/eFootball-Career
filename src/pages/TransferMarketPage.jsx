@@ -668,6 +668,7 @@ async function reverseAndDeleteOffer(offer) {
 
 function NegotiationCard({ offer, isOwn, isAdmin, manager, windowOpen, onViewContract }) {
   // Who may answer: the selling club's manager.
+  const seller = offer.toClub || offer.playerClub;
   const sellsHere = !!manager && (offer.toClub === manager.team || offer.playerClub === manager.team);
   const statusColors = { pending: "#ffaa44", accepted: "#00ff88", rejected: "#ff6b6b", cancelled: "#aaaaaa" };
   const statusColor = statusColors[offer.status] || "#ffaa44";
